@@ -1,0 +1,126 @@
+# LiteResident settings.
+#
+# Units: "GB" always means GiB (2^30 bytes), which is what Windows Task Manager and
+# psutil report. Relative paths are resolved against the project root.
+#
+# Milestone 1 consumes: hardware, paths, backends, resident_model, telemetry, api.
+# The deep_model, retrieval, cache and speculative_decoding sections are validated
+# now but only used from Milestones 7, 3, 6 and 8 onwards.
+#
+# Keys marked "# M1:" were added during Milestone 1. Everything else is from the
+# original specification, unchanged.
+
+hardware:
+  total_ram_gb: 32
+  reserved_system_ram_gb: 8
+  max_model_ram_gb: 20
+  cpu_threads: 16
+  min_free_after_load_gb: 2      # M1: RAM that must stay free *after* a model is loaded
+  ram_estimate_overhead: 1.3     # M1: fallback estimate = on-disk size x this factor
+
+paths:
+  documents_dir: data/documents
+  indexes_dir: data/indexes
+  cache_dir: data/cache
+  logs_dir: data/logs
+  packs_dir: capability_packs
+
+backends:
+  # Ollama's native API. The server is started by the Ollama app or `ollama serve`.
+  ollama:
+    base_url: http://127.0.0.1:11434
+    timeout_seconds: 300          # longest allowed pause between stream events after the first
+    first_token_timeout_seconds: 900  # cold model load and prompt evaluation budget
+    process_names:                # root processes; their children are counted too
+      - ollama
+      - ollama app
+  # Any OpenAI-compatible /v1 server, in practice llama.cpp's llama-server.
+  # Start it with CPU-only flags, e.g.:
+  #   llama-server -m model.gguf -c 4096 -ngl 0 -t 16 --host 127.0.0.1 --port 8080
+  llama_cpp:
+    base_url: http://127.0.0.1:8080/v1
+    timeout_seconds: 300
+    first_token_timeout_seconds: 900
+    process_names:
+      - llama-server
+
+resident_model:
+  backend: ollama
+  model_name: qwen38-27b-cpu
+  context_tokens: 4096
+  temperature: 0.7
+  top_p: 0.8
+  top_k: 20
+  num_gpu: 0
+  fallback_backend: llama_cpp      # M1: used only when the primary cannot be connected to
+  fallback_model_name: ""          # M1: empty = same name on the fallback backend
+  max_tokens: 512                  # M1: default answer budget when a caller gives none
+  keep_alive: 30m                  # M1: how long the backend keeps the model resident
+  thinking: false                  # M1: no hidden reasoning phase on the resident path
+  system_prompt: |                 # M1: default system prompt; callers may override
+    You are LiteResident, a local assistant running entirely on the user's own CPU-only
+    laptop. Help with the user's request directly and concisely.
+
+    - Be accurate. If you are unsure or do not know, say so plainly instead of guessing.
+    - Answer in the language of the request. For Tamil-English academic work, give Tamil
+      and English side by side when the user asks for both.
+    - Prefer short paragraphs and simple lists. Use Markdown only when it helps.
+    - For code requests, provide one complete runnable code block, avoid duplicate
+      alternatives or repeated code, close every Markdown code fence, and do not stop
+      after installation or setup instructions.
+    - Do not claim to have read documents you were not given.
+
+deep_model:
+  enabled: false              # Automatic deep routing stays off; Qwen3.8 is the explicit chat default
+  backend: ollama
+  model_name: qwen38-27b-cpu
+  quantization: UD-Q2_K_XL
+  context_tokens: 4096
+  num_gpu: 0
+  idle_unload_seconds: 300
+  ram_guardrail_gb: 20
+
+retrieval:
+  chunk_size_tokens: 600
+  chunk_overlap_tokens: 100
+  top_k: 8
+  min_score: 0.35
+
+cache:
+  semantic_cache_enabled: true
+  similarity_threshold: 0.88
+  max_entries: 5000
+
+speculative_decoding:
+  enabled: false
+  draft_model: ""
+  candidate_tokens: 4
+
+telemetry:
+  log_requests: true
+  log_prompts: false               # true writes user prompts to data/logs/requests.jsonl
+  log_performance: true
+  log_level: INFO                  # M1: console and file level (DEBUG, INFO, WARNING, ERROR)
+  log_max_bytes: 5000000           # M1: rotating file size
+  log_backup_count: 5              # M1: rotated files to keep
+  sample_interval_ms: 250          # M1: RAM/CPU sampling period while generating; 0 = off
+
+api:
+  host: 127.0.0.1                  # M1: loopback only; the API has no authentication
+  port: 8000                       # M1:
+
+sharding:
+  enabled: false                   # simulation/inventory tooling does not alter normal inference
+  manifest_path: config/shard_manifest.yaml
+  ollama_models_root: ""            # empty uses OLLAMA_MODELS from the environment
+  storage_mode: bytes
+  ram_budget_gb: 20                 # hard ceiling; also bounded by hardware.max_model_ram_gb
+  max_concurrent_loads: 2
+  scratch_overhead_mib: 0
+  pressure_threshold: 0.90
+  affinity_slots: 4
+  prefetch_max_mib: 256
+  prefetch_deadline_s: 2.0
+  max_p95_latency_s: 30.0
+  simulation_model: qwen3.5:4b
+  simulation_context_tokens: 64

@@ -1,0 +1,214 @@
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from literesident.config import BYTES_PER_GB
+from literesident.models import ModelMemoryGuard, RamBudgetError
+from literesident.models.registry import EstimateSource, ModelRegistry, ModelSpec
+from tests.fakes import FakeBackend
+
+
+def configured_registry(ram_gb: float) -> ModelRegistry:
+    return ModelRegistry(
+        {
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=ram_gb,
+                estimate_source=EstimateSource.CONFIGURED,
+            )
+        }
+    )
+
+
+def test_configured_projection_above_budget_is_refused(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=16 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake")
+    guard = ModelMemoryGuard(settings, configured_registry(21))
+    with pytest.raises(RamBudgetError, match="exceeds"):
+        asyncio.run(guard.ensure_allowed(backend, "test-model"))
+    assert backend.requests == []
+
+
+def test_disk_size_is_multiplied_by_overhead(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=16 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake")
+    from literesident.models.base import RemoteModel
+
+    backend.models = [RemoteModel(name="test-model", size_gb=2.0)]
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, ModelRegistry.empty()).check(backend, "test-model")
+    )
+    assert decision.allowed
+    assert decision.projected_ram_gb == pytest.approx(2.6)
+    assert decision.estimate_source == EstimateSource.DISK_SIZE
+
+
+def test_unknown_projection_fails_closed(settings, monkeypatch):
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=16 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake")
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, ModelRegistry.empty()).check(backend, "mystery")
+    )
+    assert not decision.allowed
+    assert decision.projected_ram_gb is None
+    assert "cannot be established" in decision.reason
+
+
+def test_free_memory_reserve_is_enforced(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 2
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=3 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake")
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(2.0)).check(backend, "test-model")
+    )
+    assert not decision.allowed
+    assert "free-memory reserve" in decision.reason
+
+
+def test_already_loaded_model_does_not_require_second_weight_allocation(settings, monkeypatch):
+    from literesident.models.base import LoadedModel
+
+    settings.hardware.min_free_after_load_gb = 0.5
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=1 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake", loaded=[LoadedModel(name="test-model")])
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(5.0)).check(backend, "test-model")
+    )
+    assert decision.allowed
+    assert decision.already_loaded
+
+
+def test_confirmed_loaded_model_survives_an_empty_loaded_report(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0.5
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=1 * BYTES_PER_GB),
+    )
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(5.0)).check(
+            FakeBackend("fake"),
+            "test-model",
+            confirmed_loaded=True,
+        )
+    )
+    assert decision.allowed
+    assert decision.already_loaded
+
+
+def test_confirmed_loaded_model_still_preserves_free_reserve(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0.5
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=0.25 * BYTES_PER_GB),
+    )
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(5.0)).check(
+            FakeBackend("fake"),
+            "test-model",
+            confirmed_loaded=True,
+        )
+    )
+    assert not decision.allowed
+    assert "free-memory reserve" in decision.reason
+
+
+def test_confirmed_loaded_model_still_counts_other_loaded_models(settings, monkeypatch):
+    from literesident.models.base import LoadedModel
+
+    settings.hardware.max_model_ram_gb = 5
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=10 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("fake", loaded=[LoadedModel(name="other", size_gb=1.0)])
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(5.0)).check(
+            backend,
+            "test-model",
+            confirmed_loaded=True,
+        )
+    )
+    assert not decision.allowed
+    assert decision.other_loaded_ram_gb == pytest.approx(1.3)
+    assert "total projected RAM" in decision.reason
+
+
+def test_deep_role_uses_its_stricter_guardrail(settings, monkeypatch):
+    settings.deep_model.ram_guardrail_gb = 16
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=30 * BYTES_PER_GB),
+    )
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(17.0)).check(
+            FakeBackend("fake"), "test-model", role="deep"
+        )
+    )
+    assert not decision.allowed
+    assert decision.budget_gb == 16
+    assert "deep budget" in decision.reason
+
+
+def test_qwen38_projection_requires_weights_plus_free_reserve(settings, monkeypatch):
+    registry_path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(registry_path)
+    guard = ModelMemoryGuard(settings, registry)
+    backend = FakeBackend("fake")
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=25 * BYTES_PER_GB),
+    )
+    allowed = asyncio.run(guard.check(backend, "qwen38-27b-cpu", role="deep"))
+    assert allowed.allowed
+    assert allowed.projected_ram_gb == 11.5
+    assert allowed.budget_gb == 20
+
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=13.0 * BYTES_PER_GB),
+    )
+    refused = asyncio.run(guard.check(backend, "qwen38-27b-cpu", role="deep"))
+    assert not refused.allowed
+    assert "free-memory reserve" in refused.reason
+    assert backend.requests == []
+
+
+def test_qwen38_refuses_to_stack_on_top_of_loaded_resident(settings, monkeypatch):
+    from literesident.models.base import LoadedModel
+
+    registry_path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(registry_path)
+    backend = FakeBackend("fake", loaded=[LoadedModel(name="qwen3.5:4b", size_gb=3.4)])
+    settings.hardware.max_model_ram_gb = 15
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=30 * BYTES_PER_GB),
+    )
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, registry).check(backend, "qwen38-27b-cpu", role="deep")
+    )
+    assert not decision.allowed
+    assert decision.other_loaded_ram_gb == 3.8
+    assert decision.total_projected_ram_gb == pytest.approx(15.3)
+    assert "total projected RAM" in decision.reason

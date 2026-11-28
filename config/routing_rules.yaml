@@ -1,0 +1,5 @@
+# Consumed by the deterministic router in Milestone 2.
+version: 1
+fallback_task_type: chat
+fallback_confidence: 0.35
+task_rules: []

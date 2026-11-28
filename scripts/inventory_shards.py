@@ -1,0 +1,661 @@
+"""Build a shard manifest from installed Ollama models and local GGUF metadata."""
+
+import argparse
+import json
+import os
+import re
+import struct
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO
+
+import yaml
+
+from literesident.models.registry import normalize_model_name
+from literesident.models.sharding.manifest import KVCacheProfile, ModelManifest, ShardSpec
+
+
+class InventoryError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class TensorInfo:
+    name: str
+    offset: int
+    size: int
+
+
+_FIXED_VALUE_SIZES = {
+    0: 1,
+    1: 1,
+    2: 2,
+    3: 2,
+    4: 4,
+    5: 4,
+    6: 4,
+    7: 1,
+    10: 8,
+    11: 8,
+    12: 8,
+}
+_FIXED_VALUE_FORMATS = {
+    0: "B",
+    1: "b",
+    2: "H",
+    3: "h",
+    4: "I",
+    5: "i",
+    6: "f",
+    7: "?",
+    10: "Q",
+    11: "q",
+    12: "d",
+}
+
+_DENSE_BLOCK_SUFFIXES = {
+    "gemma4": frozenset(
+        {
+            "attn_k.weight",
+            "attn_k_norm.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_q_norm.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+            "inp_gate.weight",
+            "layer_output_scale.weight",
+            "post_attention_norm.weight",
+            "post_ffw_norm.weight",
+            "post_norm.weight",
+            "proj.weight",
+        }
+    ),
+    "llama": frozenset(
+        {
+            "attn_k.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    "phi3": frozenset(
+        {
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_qkv.weight",
+            "ffn_down.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    "qwen2": frozenset(
+        {
+            "attn_k.bias",
+            "attn_k.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.bias",
+            "attn_q.weight",
+            "attn_v.bias",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    "qwen25vl": frozenset(
+        {
+            "attn_k.bias",
+            "attn_k.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.bias",
+            "attn_q.weight",
+            "attn_v.bias",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    "qwen3": frozenset(
+        {
+            "attn_k.weight",
+            "attn_k_norm.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_q_norm.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    "qwen35": frozenset(
+        {
+            "attn_gate.weight",
+            "attn_k.weight",
+            "attn_k_norm.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_q_norm.weight",
+            "attn_qkv.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_up.weight",
+            "nextn.eh_proj.weight",
+            "nextn.enorm.weight",
+            "nextn.hnorm.weight",
+            "nextn.shared_head_norm.weight",
+            "post_attention_norm.weight",
+            "ssm_a",
+            "ssm_alpha.weight",
+            "ssm_beta.weight",
+            "ssm_conv1d.weight",
+            "ssm_dt",
+            "ssm_dt.bias",
+            "ssm_norm.weight",
+            "ssm_out.weight",
+        }
+    ),
+}
+_DERIVED_KV_ARCHITECTURES = frozenset({"llama", "phi3", "qwen2", "qwen25vl"})
+
+_GGML_TYPES = {
+    0: (1, 4),
+    1: (1, 2),
+    2: (32, 18),
+    3: (32, 20),
+    6: (32, 22),
+    7: (32, 24),
+    8: (32, 34),
+    9: (32, 40),
+    10: (256, 84),
+    11: (256, 110),
+    12: (256, 144),
+    13: (256, 176),
+    14: (256, 210),
+    15: (256, 292),
+    16: (256, 66),
+    17: (256, 74),
+    18: (256, 98),
+    19: (256, 50),
+    20: (32, 18),
+    21: (256, 110),
+    22: (256, 82),
+    23: (256, 136),
+    24: (1, 1),
+    25: (1, 2),
+    26: (1, 4),
+    27: (1, 8),
+    28: (1, 8),
+    29: (256, 56),
+    30: (1, 2),
+    34: (256, 54),
+    35: (256, 66),
+    39: (32, 17),
+    40: (64, 36),
+    41: (128, 18),
+    42: (64, 18),
+    43: (1, 1),
+}
+
+
+def _read_exact(stream: BinaryIO, size: int, file_size: int, label: str) -> bytes:
+    if size < 0 or stream.tell() + size > file_size:
+        raise InventoryError(f"truncated GGUF {label}")
+    data = stream.read(size)
+    if len(data) != size:
+        raise InventoryError(f"truncated GGUF {label}")
+    return data
+
+
+def _read_string(stream: BinaryIO, file_size: int) -> str:
+    length = struct.unpack("<Q", _read_exact(stream, 8, file_size, "string length"))[0]
+    raw = _read_exact(stream, length, file_size, "string")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _read_value(stream: BinaryIO, value_type: int, file_size: int) -> Any:
+    if value_type in _FIXED_VALUE_SIZES:
+        raw = _read_exact(stream, _FIXED_VALUE_SIZES[value_type], file_size, "metadata value")
+        return struct.unpack(f"<{_FIXED_VALUE_FORMATS[value_type]}", raw)[0]
+    if value_type == 8:
+        return _read_string(stream, file_size)
+    if value_type == 9:
+        element_raw = _read_exact(stream, 4, file_size, "array element type")
+        count = struct.unpack("<Q", _read_exact(stream, 8, file_size, "array count"))[0]
+        element_type = struct.unpack("<I", element_raw)[0]
+        if element_type == 9 or (
+            element_type != 8 and element_type not in _FIXED_VALUE_FORMATS
+        ):
+            raise InventoryError(f"unsupported GGUF array element type {element_type}")
+        minimum_size = 8 if element_type == 8 else _FIXED_VALUE_SIZES[element_type]
+        if count > (file_size - stream.tell()) // minimum_size:
+            raise InventoryError("truncated GGUF metadata array")
+        return [_read_value(stream, element_type, file_size) for _ in range(count)]
+    raise InventoryError(f"unsupported GGUF metadata value type {value_type}")
+
+
+def _tensor_size(dimensions: list[int], tensor_type: int) -> int:
+    if not 1 <= len(dimensions) <= 4:
+        raise InventoryError("GGUF tensor dimension count must be between 1 and 4")
+    if any(dimension < 1 for dimension in dimensions):
+        raise InventoryError("GGUF tensor dimensions must be positive")
+    try:
+        block_size, type_size = _GGML_TYPES[tensor_type]
+    except KeyError as exc:
+        raise InventoryError(f"unsupported GGML tensor type {tensor_type}") from exc
+    if block_size > 1 and dimensions[0] % block_size:
+        raise InventoryError("quantized tensor row is not block-aligned")
+    elements = 1
+    for dimension in dimensions:
+        elements *= dimension
+    if block_size > 1:
+        if elements % block_size:
+            raise InventoryError("quantized tensor element count is not block-aligned")
+        return elements // block_size * type_size
+    return elements * type_size
+
+
+def read_gguf_tensors(path: Path) -> list[TensorInfo]:
+    file_size = path.stat().st_size
+    with path.open("rb") as stream:
+        magic = _read_exact(stream, 4, file_size, "magic")
+        if magic != b"GGUF":
+            raise InventoryError(f"{path} is not a GGUF file")
+        version = struct.unpack("<I", _read_exact(stream, 4, file_size, "version"))[0]
+        tensor_count = struct.unpack("<Q", _read_exact(stream, 8, file_size, "tensor count"))[0]
+        metadata_count = struct.unpack(
+            "<Q", _read_exact(stream, 8, file_size, "metadata count")
+        )[0]
+        if version not in (2, 3):
+            raise InventoryError(f"unsupported GGUF version {version}: {path}")
+        if metadata_count > (file_size - stream.tell()) // 12:
+            raise InventoryError(f"implausible GGUF metadata count: {path}")
+        if tensor_count > (file_size - stream.tell()) // 32:
+            raise InventoryError(f"implausible GGUF tensor count: {path}")
+        metadata: dict[str, Any] = {}
+        for _ in range(metadata_count):
+            key = _read_string(stream, file_size)
+            if key in metadata:
+                raise InventoryError(f"duplicate GGUF metadata key {key!r}: {path}")
+            value_type = struct.unpack(
+                "<I", _read_exact(stream, 4, file_size, "metadata type")
+            )[0]
+            metadata[key] = _read_value(stream, value_type, file_size)
+        alignment = metadata.get("general.alignment", 32)
+        if (
+            type(alignment) is not int
+            or alignment < 1
+            or alignment & (alignment - 1)
+        ):
+            raise InventoryError(f"invalid GGUF general.alignment in {path}")
+        tensors: list[TensorInfo] = []
+        names: set[str] = set()
+        for _ in range(tensor_count):
+            name = _read_string(stream, file_size)
+            if name in names:
+                raise InventoryError(f"duplicate GGUF tensor name {name!r}: {path}")
+            names.add(name)
+            dimension_count = struct.unpack(
+                "<I", _read_exact(stream, 4, file_size, "tensor dimensions")
+            )[0]
+            if not 1 <= dimension_count <= 4:
+                raise InventoryError(
+                    f"{path}: tensor {name!r}: dimension count must be between 1 and 4"
+                )
+            dimensions_raw = _read_exact(stream, 8 * dimension_count, file_size, "tensor shape")
+            dimensions = list(struct.unpack(f"<{dimension_count}Q", dimensions_raw))
+            tensor_type = struct.unpack(
+                "<I", _read_exact(stream, 4, file_size, "tensor type")
+            )[0]
+            relative_offset = struct.unpack(
+                "<Q", _read_exact(stream, 8, file_size, "tensor offset")
+            )[0]
+            try:
+                size = _tensor_size(dimensions, tensor_type)
+            except InventoryError as exc:
+                raise InventoryError(f"{path}: tensor {name!r}: {exc}") from exc
+            if relative_offset % alignment:
+                raise InventoryError(
+                    f"{path}: tensor {name!r} offset is not aligned to {alignment} bytes"
+                )
+            tensors.append(TensorInfo(name=name, offset=relative_offset, size=size))
+        data_offset = (stream.tell() + alignment - 1) // alignment * alignment
+        absolute: list[TensorInfo] = []
+        for tensor in tensors:
+            offset = data_offset + tensor.offset
+            if offset + tensor.size > file_size:
+                raise InventoryError(
+                    f"{path}: tensor {tensor.name!r} extends beyond the source blob"
+                )
+            absolute.append(TensorInfo(name=tensor.name, offset=offset, size=tensor.size))
+    absolute.sort(key=lambda tensor: tensor.offset)
+    for previous, current in zip(absolute, absolute[1:], strict=False):
+        if current.offset < previous.offset + previous.size:
+            raise InventoryError(
+                f"{path}: tensors {previous.name!r} and {current.name!r} overlap"
+            )
+    return absolute
+
+
+def _request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"} if data is not None else {},
+        method="POST" if data is not None else "GET",
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read())
+
+
+def _manifest_name(path: Path, root: Path) -> str:
+    parts = path.relative_to(root).parts
+    if len(parts) < 4:
+        raise InventoryError(f"unexpected Ollama manifest path: {path}")
+    registry, namespace, model, tag = parts[-4:]
+    if registry == "registry.ollama.ai" and namespace == "library":
+        return f"{model}:{tag}"
+    if registry == "hf.co":
+        return f"{registry}/{namespace}/{model}:{tag}"
+    return f"{namespace}/{model}:{tag}"
+
+
+def _manifest_index(root: Path) -> dict[str, Path]:
+    index: dict[str, Path] = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            index[normalize_model_name(_manifest_name(path, root))] = path
+    return index
+
+
+def _layer_key(path: Path) -> tuple[str, ...]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    digests = tuple(
+        layer["digest"]
+        for layer in raw.get("layers", [])
+        if layer.get("mediaType")
+        in ("application/vnd.ollama.image.model", "application/vnd.ollama.image.projector")
+    )
+    if not digests:
+        raise InventoryError(f"no inference layers in {path}")
+    return digests
+
+
+def _blob_path(root: Path, digest: str) -> Path:
+    if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+        raise InventoryError(f"unsupported blob digest {digest!r}")
+    blobs_root = (Path(root) / "blobs").resolve()
+    path = (blobs_root / f"sha256-{digest[7:]}").resolve()
+    try:
+        path.relative_to(blobs_root)
+    except ValueError as exc:
+        raise InventoryError(f"blob path escapes the Ollama blob directory: {digest!r}") from exc
+    return path
+
+
+def _group_key(
+    name: str, architecture: str
+) -> tuple[str, int | None, tuple[int, ...]]:
+    folded = name.casefold()
+    if "expert" in folded or re.search(r"(?:^|[._])exps?(?:[._]|$)", folded):
+        raise InventoryError(
+            f"expert tensor {name!r} requires an explicit expert-range manifest; "
+            "fused expert tensors are not guessed"
+        )
+    block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
+    if block:
+        layer = int(block.group(1))
+        suffix = block.group(2)
+        allowed = _DENSE_BLOCK_SUFFIXES.get(architecture.casefold())
+        if allowed is None or suffix not in allowed:
+            raise InventoryError(
+                f"unrecognized block tensor {name!r} for architecture {architecture!r}; "
+                "an explicit dense-range or expert-range manifest is required"
+            )
+        return ("dense", layer, ())
+    if name.startswith(("vision.", "v.", "mm.")):
+        return ("vision", None, ())
+    if name.startswith(("audio.", "a.")):
+        return ("audio", None, ())
+    return ("core", None, ())
+
+
+def _shard_runs(
+    model: str,
+    architecture: str,
+    source_label: str,
+    digest: str,
+    tensors: list[TensorInfo],
+) -> list[ShardSpec]:
+    ordered = sorted(tensors, key=lambda tensor: tensor.offset)
+    runs: list[tuple[tuple[str, int | None, tuple[int, ...]], list[TensorInfo]]] = []
+    for tensor in ordered:
+        key = _group_key(tensor.name, architecture)
+        if not runs or runs[-1][0] != key:
+            runs.append((key, [tensor]))
+        else:
+            runs[-1][1].append(tensor)
+    shards: list[ShardSpec] = []
+    counters: dict[tuple[str, int | None, tuple[int, ...]], int] = {}
+    for key, run in runs:
+        kind, layer, expert_ids = key
+        if kind in ("dense", "vision", "audio"):
+            shard_kind = "dense_layer"
+        elif kind == "expert":
+            shard_kind = "moe_expert"
+        else:
+            shard_kind = "dense_layer"
+        run_index = counters.get(key, 0)
+        counters[key] = run_index + 1
+        start = run[0].offset
+        end = max(tensor.offset + tensor.size for tensor in run)
+        layer_label = layer if layer is not None else "core"
+        shard_id = f"{model}:{source_label}:{kind}:{layer_label}:{run_index}"
+        shards.append(
+            ShardSpec(
+                id=shard_id,
+                model=model,
+                kind=shard_kind,
+                uri=f"blob://{digest}",
+                offset_bytes=start,
+                size_bytes=end - start,
+                source_digest=digest,
+                layer_start=layer,
+                layer_end=layer,
+                expert_ids=expert_ids,
+                residency="resident" if kind == "core" else "stream",
+                evictable=kind != "core",
+                task_tags=("inference",),
+                tensor_count=len(run),
+                provenance="measured",
+                metadata={
+                    "source_layer": source_label,
+                    "tensor_bytes": sum(tensor.size for tensor in run),
+                    "first_tensor": run[0].name,
+                    "last_tensor": run[-1].name,
+                },
+            )
+        )
+    return shards
+
+
+def _kv_profile(model: str, info: dict[str, Any], context_tokens: int) -> KVCacheProfile:
+    architecture = str(info["general.architecture"])
+    prefix = f"{architecture}."
+    block_count = int(info[f"{prefix}block_count"])
+    head_count = int(info[f"{prefix}attention.head_count"])
+    if block_count < 1 or head_count < 1:
+        raise InventoryError(f"cannot establish a conservative KV profile for {model}")
+    head_count_kv = info.get(f"{prefix}attention.head_count_kv")
+    derived_geometry = architecture.casefold() in _DERIVED_KV_ARCHITECTURES
+    if isinstance(head_count_kv, list):
+        if len(head_count_kv) != block_count:
+            raise InventoryError(f"incomplete per-layer KV head geometry for {model}")
+        per_layer_heads = [int(value) for value in head_count_kv]
+        if any(value < 0 for value in per_layer_heads):
+            raise InventoryError(f"invalid per-layer KV head geometry for {model}")
+        kv_heads = max(per_layer_heads, default=0)
+    elif head_count_kv is None:
+        if not derived_geometry:
+            raise InventoryError(f"KV head count is unknown for {model}")
+        kv_heads = head_count
+    else:
+        kv_heads = int(head_count_kv)
+    if not 1 <= kv_heads <= head_count:
+        raise InventoryError(f"invalid KV head count for {model}")
+    key_value = info.get(f"{prefix}attention.key_length")
+    value_length = info.get(f"{prefix}attention.value_length")
+    if (key_value is None) != (value_length is None):
+        raise InventoryError(f"incomplete KV key/value geometry for {model}")
+    if key_value is None:
+        if not derived_geometry:
+            raise InventoryError(f"KV key/value lengths are unknown for {model}")
+        embedding_length = int(info[f"{prefix}embedding_length"])
+        if embedding_length < 1 or embedding_length % head_count:
+            raise InventoryError(f"cannot establish a conservative KV profile for {model}")
+        key_length = value_length = embedding_length // head_count
+    else:
+        key_length = int(key_value)
+        value_length = int(value_length)
+    if key_length < 1 or value_length < 1:
+        raise InventoryError(f"cannot establish a conservative KV profile for {model}")
+    bytes_per_token = block_count * kv_heads * (key_length + value_length) * 2
+    return KVCacheProfile(
+        model=model,
+        context_tokens=context_tokens,
+        bytes_per_token=bytes_per_token,
+        source="configured_upper_bound",
+    )
+
+
+def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> dict[str, Any]:
+    index = _manifest_index(models_root / "manifests")
+    entries = _request_json(f"{ollama_url}/api/tags")["models"]
+    grouped: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for entry in entries:
+        name = str(entry["name"])
+        shown = _request_json(f"{ollama_url}/api/show", {"model": name})
+        manifest_path = index.get(normalize_model_name(name))
+        if manifest_path is None:
+            parent = (shown.get("details") or {}).get("parent_model")
+            manifest_path = index.get(normalize_model_name(str(parent or "")))
+        if manifest_path is None:
+            raise InventoryError(f"local Ollama manifest not found for {name}")
+        grouped.setdefault(_layer_key(manifest_path), []).append(
+            {"name": name, "shown": shown, "manifest_path": manifest_path}
+        )
+    manifests: list[ModelManifest] = []
+    for digests, group in grouped.items():
+        representative = min(group, key=lambda item: (len(item["name"]), item["name"]))
+        name = representative["name"]
+        shown = representative["shown"]
+        details = shown.get("details") or {}
+        info = shown.get("model_info") or {}
+        architecture_value = info.get("general.architecture") or details.get("family")
+        parameter_count = int(info.get("general.parameter_count") or 0)
+        if not architecture_value or parameter_count <= 0:
+            raise InventoryError(f"missing architecture or parameter count for {name}")
+        architecture = str(architecture_value)
+        native_context = int(info.get(f"{architecture}.context_length") or 0)
+        if native_context < 1:
+            raise InventoryError(f"native context length is unknown for {name}")
+        budgeted_context = min(context_tokens, native_context)
+        shards: list[ShardSpec] = []
+        source_sizes: list[int] = []
+        for digest in digests:
+            path = _blob_path(models_root, digest)
+            if not path.is_file():
+                raise InventoryError(f"local GGUF blob is missing: {path}")
+            source_sizes.append(path.stat().st_size)
+            source_label = "model" if digest == digests[0] else f"projector-{len(shards)}"
+            tensors = read_gguf_tensors(path)
+            if not tensors:
+                raise InventoryError(f"local GGUF blob has no tensors: {path}")
+            shards.extend(
+                _shard_runs(name, architecture, source_label, digest, tensors)
+            )
+        aliases = tuple(sorted(item["name"] for item in group if item["name"] != name))
+        manifests.append(
+            ModelManifest(
+                name=name,
+                aliases=aliases,
+                digest=digests[0],
+                architecture=architecture,
+                parameter_count=parameter_count,
+                quantization=str(details.get("quantization_level") or "unknown"),
+                context_tokens=budgeted_context,
+                source_size_bytes=source_sizes[0],
+                source_uri=f"blob://{digests[0]}",
+                source_digest=digests[0],
+                provenance="measured",
+                shards=tuple(shards),
+                kv_profile=_kv_profile(name, info, budgeted_context),
+                metadata={
+                    "installed_names": sorted(item["name"] for item in group),
+                    "native_context_tokens": native_context,
+                    "inference_layer_digests": list(digests),
+                    "inference_layer_size_bytes": source_sizes,
+                    "source_blob_size_bytes": source_sizes[0],
+                    "aggregate_inference_layer_size_bytes": sum(source_sizes),
+                    "inventory_entry_count": len(group),
+                },
+            )
+        )
+    return {
+        "schema_version": 1,
+        "models": [manifest.model_dump(mode="json") for manifest in manifests],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    parser.add_argument(
+        "--models-root", type=Path, default=Path(os.environ.get("OLLAMA_MODELS", ""))
+    )
+    parser.add_argument("--context", type=int, default=4096)
+    parser.add_argument("--output", type=Path, default=Path("config/shard_manifest.yaml"))
+    args = parser.parse_args(argv)
+    if args.context < 1:
+        parser.error("--context must be positive")
+    if not args.models_root.is_dir():
+        parser.error("Ollama model root is unavailable; pass --models-root")
+    try:
+        manifest = build_manifest(args.ollama_url, args.models_root, args.context)
+    except (InventoryError, OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"inventory: {exc}\n")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    names = sum(len(model["metadata"]["installed_names"]) for model in manifest["models"])
+    print(
+        f"Wrote {len(manifest['models'])} manifests covering {names} installed names "
+        f"to {args.output}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

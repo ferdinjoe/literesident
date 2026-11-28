@@ -1,0 +1,46 @@
+# Model registry: the RAM guard's source of truth for how much memory a model needs.
+#
+# estimated_ram_gb is the projected resident size on CPU at context_tokens, i.e.
+# weights + KV cache + compute buffers. The guard refuses to load a model when it
+# cannot establish that the projection fits, so:
+#
+#   estimated_ram_gb given  -> used as-is (estimate_source says where it came from)
+#   estimated_ram_gb null   -> the guard multiplies the model's on-disk size, as
+#                              reported by the backend, by hardware.ram_estimate_overhead
+#
+# A measured value beats a guess. `literesident ask --json` and scripts/benchmark.py
+# print backend_rss_gb and peak_backend_rss_gb for the model they ran; copy the peak
+# (rounded up a little) into estimated_ram_gb and set estimate_source: measured.
+
+models:
+  qwen3.5:4b:
+    role: resident
+    backend: ollama
+    quantization: Q4_K_M
+    context_tokens: 4096
+    estimated_ram_gb: 3.8
+    estimate_source: measured
+    notes: >
+      Measured on 2026-11-27 at 4096 context with 8 CPU threads: 3.62 GB peak
+      process-tree RSS across two 64-token runs, rounded up to 3.8 GB. The model has
+      4.66B parameters including an unused vision tower and uses hybrid attention.
+
+  qwen38-27b-cpu:
+    role: resident
+    backend: ollama
+    source: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL
+    quantization: UD-Q2_K_XL
+    context_tokens: 4096
+    estimated_ram_gb: 11.5
+    estimate_source: measured
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+    max_tokens: 512
+    thinking: false
+    notes: >
+      Verified Qwen3.8-27B conversion selected for CPU response speed. The published
+      UD-Q2_K_XL weight file is 9.95 GB. Measured on 2026-11-27 at 4096 context with 16
+      CPU threads: 11.35 GB peak process-tree RSS across two 64-token runs, rounded up
+      to 11.5 GB. Eight- and twelve-thread runs peaked at the same level. Do not add the
+      separate MTP head by default.

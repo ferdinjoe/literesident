@@ -1,0 +1,251 @@
+"""Backend for any OpenAI-compatible ``/v1`` server, in practice llama.cpp's llama-server.
+
+Uses ``POST /chat/completions`` with ``stream: true`` and ``stream_options.include_usage``.
+Events arrive as server-sent events. When the server honours the usage option, the usage
+object comes in a chunk with an empty ``choices`` list after the chunk that carries
+``finish_reason``; the completion event is held back until then.
+
+Only ``delta.content`` is treated as answer text. Some servers stream a reasoning phase in
+a non-standard ``delta.reasoning`` field; it is ignored on purpose. Callers must switch
+that phase off through ``no_thinking_extra`` in the endpoint settings, otherwise the model
+thinks first and a short ``max_tokens`` can yield an empty answer.
+"""
+
+import json
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+from literesident.config import OpenAiCompatEndpointSettings
+from literesident.models.base import (
+    BackendError,
+    BackendHTTPError,
+    BackendStatus,
+    FinishReason,
+    GenerationRequest,
+    LoadedModel,
+    RemoteModel,
+    StreamEvent,
+    measure_stream,
+)
+from literesident.models.http_utils import client_timeout, describe_http_failure, open_client
+
+
+def _optional_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _chat_payload(
+    request: GenerationRequest, endpoint: OpenAiCompatEndpointSettings
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": request.model,
+        "messages": [message.model_dump() for message in request.messages()],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "max_tokens": request.max_tokens,
+    }
+    optional: dict[str, Any] = {
+        "temperature": request.temperature,
+        "top_p": request.top_p,
+        "stop": list(request.stop) or None,
+    }
+    body.update({key: value for key, value in optional.items() if value is not None})
+    body.update(endpoint.request_extra)
+    if not request.thinking:
+        body.update(endpoint.no_thinking_extra)
+    return body
+
+
+class _SseStreamParser:
+    """Consumes ``text/event-stream`` lines from ``/chat/completions``."""
+
+    def __init__(self, server_url: str) -> None:
+        self._server_url = server_url
+        self.chunks = 0
+        self.prompt_tokens: int | None = None
+        self.completion_tokens: int | None = None
+        self.backend_tokens_per_second: float | None = None
+        self.finish_reason: FinishReason | None = None
+        self.done_emitted = False
+        self._usage_seen = False
+
+    def feed(self, line: str) -> StreamEvent | None:
+        if not line or line.startswith(":"):
+            return None
+        field, _, value = line.partition(":")
+        if field != "data":
+            return None
+        data = value.strip()
+        if data == "[DONE]":
+            return self._completion_event()
+        try:
+            chunk = json.loads(data)
+        except ValueError as exc:
+            raise BackendError(f"the server sent a line that is not JSON: {data[:200]!r}") from exc
+        if not isinstance(chunk, dict):
+            raise BackendError(f"the server sent an unexpected event: {data[:200]!r}")
+        if chunk.get("error"):
+            raise BackendError(f"{self._server_url} reported an error: {chunk['error']}")
+
+        self._absorb_usage(chunk.get("usage"), chunk.get("timings"))
+        text = ""
+        choices = chunk.get("choices") or []
+        if choices:
+            choice = choices[0] or {}
+            text = (choice.get("delta") or {}).get("content") or ""
+            if choice.get("finish_reason"):
+                reason = str(choice["finish_reason"])
+                self.finish_reason = (
+                    FinishReason.LENGTH if reason == "length" else FinishReason.STOP
+                )
+        if text:
+            self.chunks += 1
+        if self.finish_reason is not None and self._usage_seen:
+            return self._completion_event(text)
+        return StreamEvent(text=text) if text else None
+
+    def flush(self) -> StreamEvent | None:
+        """Call once the stream has ended: emits a completion still waiting for usage."""
+        return self._completion_event()
+
+    def _absorb_usage(self, usage: Any, timings: Any) -> None:
+        if isinstance(usage, dict):
+            self.prompt_tokens = _optional_int(usage.get("prompt_tokens"))
+            self.completion_tokens = _optional_int(usage.get("completion_tokens"))
+            self._usage_seen = True
+        # llama-server and Ollama both attach a non-standard `timings` object.
+        if isinstance(timings, dict):
+            predicted = timings.get("predicted_per_second")
+            if isinstance(predicted, (int, float)) and predicted > 0:
+                self.backend_tokens_per_second = float(predicted)
+
+    def _completion_event(self, text: str = "") -> StreamEvent | None:
+        if self.finish_reason is None or self.done_emitted:
+            return StreamEvent(text=text) if text else None
+        self.done_emitted = True
+        return StreamEvent(text=text, done=True, finish_reason=self.finish_reason)
+
+
+class OpenAiCompatBackend:
+    """`name` defaults to the settings key so logs match the configuration."""
+
+    def __init__(
+        self,
+        endpoint: OpenAiCompatEndpointSettings,
+        *,
+        name: str = "llama_cpp",
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.name = name
+        self._endpoint = endpoint
+        self._transport = transport
+
+    @property
+    def base_url(self) -> str:
+        return self._endpoint.base_url
+
+    async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
+        parsed = _SseStreamParser(self._endpoint.base_url)
+        started = time.perf_counter()
+        first_token_at: float | None = None
+        read_timeout = self._endpoint.first_token_timeout_seconds
+        try:
+            async with open_client(
+                self._endpoint,
+                read_timeout=read_timeout,
+                transport=self._transport,
+            ) as client:
+                async with client.stream(
+                    "POST", "/chat/completions", json=_chat_payload(request, self._endpoint)
+                ) as response:
+                    if response.status_code >= 400:
+                        body = (await response.aread()).decode("utf-8", errors="replace")
+                        raise BackendHTTPError(response.status_code, body.strip()[:400])
+                    async for line in response.aiter_lines():
+                        event = parsed.feed(line)
+                        if event is None:
+                            continue
+                        read_timeout = self._endpoint.timeout_seconds
+                        client.timeout = client_timeout(read_timeout)
+                        if event.text and first_token_at is None:
+                            first_token_at = time.perf_counter()
+                        if event.done:
+                            event.stats = measure_stream(
+                                request.model,
+                                self.name,
+                                prompt_tokens=parsed.prompt_tokens,
+                                completion_tokens=parsed.completion_tokens,
+                                fallback_completion_tokens=parsed.chunks,
+                                backend_tokens_per_second=parsed.backend_tokens_per_second,
+                                started=started,
+                                first_token_at=first_token_at,
+                            )
+                        yield event
+        except httpx.HTTPError as exc:
+            raise describe_http_failure(
+                exc,
+                url=self._endpoint.base_url,
+                read_timeout=read_timeout,
+            ) from exc
+
+        tail = parsed.flush()
+        if tail is not None:
+            tail.stats = measure_stream(
+                request.model,
+                self.name,
+                prompt_tokens=parsed.prompt_tokens,
+                completion_tokens=parsed.completion_tokens,
+                fallback_completion_tokens=parsed.chunks,
+                backend_tokens_per_second=parsed.backend_tokens_per_second,
+                started=started,
+                first_token_at=first_token_at,
+            )
+            yield tail
+        elif not parsed.done_emitted:
+            raise BackendError(
+                f"{self._endpoint.base_url} closed the stream before signalling completion"
+            )
+
+    async def ping(self) -> BackendStatus:
+        try:
+            response = await self._get("/models")
+        except BackendError as exc:
+            return BackendStatus(reachable=False, error=str(exc))
+        if response.status_code != 200:
+            return BackendStatus(
+                reachable=False, error=f"GET /models returned HTTP {response.status_code}"
+            )
+        return BackendStatus(reachable=True)
+
+    async def list_models(self) -> list[RemoteModel]:
+        response = await self._get("/models")
+        if response.status_code != 200:
+            raise BackendHTTPError(response.status_code, response.text)
+        models: list[RemoteModel] = []
+        for item in response.json().get("data", []):
+            models.append(RemoteModel(name=str(item.get("id") or "")))
+        return models
+
+    async def loaded_models(self) -> list[LoadedModel] | None:
+        # The OpenAI format has no way to ask what the server holds in memory.
+        return None
+
+    async def preload(self, request: GenerationRequest) -> None:
+        raise BackendError("the OpenAI-compatible backend does not expose model preloading")
+
+    async def unload_model(self, model_name: str) -> None:
+        raise BackendError("the OpenAI-compatible backend does not expose model unloading")
+
+    async def _get(self, path: str) -> httpx.Response:
+        try:
+            async with open_client(self._endpoint, transport=self._transport) as client:
+                return await client.get(path)
+        except httpx.HTTPError as exc:
+            raise describe_http_failure(
+                exc,
+                url=self._endpoint.base_url,
+                read_timeout=self._endpoint.timeout_seconds,
+            ) from exc
