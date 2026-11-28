@@ -1,6 +1,6 @@
 # LiteResident
 
-For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [LinkedIn](https://www.linkedin.com/in/ferdinjoe/) · [Email](mailto:ferdinjoe@gmail.com)
+For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [LinkedIn](https://www.linkedin.com/in/ferdinjoe/) · Email: ferdinjoe@gmail.com
 
 LiteResident is a local-first, CPU-only inference service for Windows. It wraps Ollama or llama.cpp with RAM admission checks, streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, a CLI, and an OpenAI-compatible API. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine.
 
