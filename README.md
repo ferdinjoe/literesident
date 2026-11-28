@@ -65,7 +65,9 @@ literesident/
 ├── data/{documents,indexes,cache,logs}/
 ├── capability_packs/
 ├── docs/
-│   └── model_sharding.md
+│   ├── model_sharding.md
+│   └── images/
+│       └── qoder-custom-models.png
 ├── src/literesident/
 │   ├── main.py
 │   ├── config.py
@@ -211,6 +213,10 @@ For Qoder's full coding-agent workflow, connect Qoder directly to Ollama. LiteRe
    - **API key:** `ollama` (a non-empty placeholder; local Ollama does not require authentication)
    - **Model ID:** `qwen38-27b-cpu`
 4. Save the model, select it in Qoder, and run a short coding prompt to verify the connection.
+
+The Qoder Desktop **Models** page then lists the custom OpenAI-compatible entries. This example shows both `qwen3.5:4b` and `qwen38-27b-cpu` added and enabled:
+
+![Qoder Desktop Models page with qwen3.5:4b and qwen38-27b-cpu enabled](docs/images/qoder-custom-models.png)
 
 The lighter `qwen3.5:4b` model can be added the same way when faster responses matter more than the 27B model's capacity. A direct Qoder-to-Ollama connection bypasses LiteResident's RAM guard and telemetry; unload other models before selecting the 27B model.
 
