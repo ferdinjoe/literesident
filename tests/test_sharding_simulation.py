@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
+<<<<<<< HEAD
 from literesident.models.sharding import (
+=======
+from qwencpu.models.sharding import (
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     ByteShardStorage,
     HypotheticalRouter,
     ModelShardManager,
@@ -414,8 +418,13 @@ def test_benchmark_covers_five_strategies_and_all_inventory_names():
 
     report = asyncio.run(run(args))
 
+<<<<<<< HEAD
     assert report["inventory"]["installed_name_count"] == 14
     assert report["inventory"]["manifest_count"] == 13
+=======
+    assert report["inventory"]["installed_name_count"] == 8
+    assert report["inventory"]["manifest_count"] == 7
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     assert report["live_small_trace"] is None
     model = report["models"][0]
     assert tuple(model["strategies"]) == STRATEGIES

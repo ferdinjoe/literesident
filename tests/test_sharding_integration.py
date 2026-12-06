@@ -3,10 +3,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+<<<<<<< HEAD
 from literesident.api import create_app
 from literesident.config import BYTES_PER_GB, ConfigError, load_settings
 from literesident.models.base import LoadedModel
 from literesident.models.sharding import ModelShardManager, ShardCatalog
+=======
+from qwencpu.api import create_app
+from qwencpu.config import BYTES_PER_GB, ConfigError, load_settings
+from qwencpu.models.base import LoadedModel
+from qwencpu.models.sharding import ModelShardManager, ShardCatalog
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 from tests.fakes import FakeResident
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +26,15 @@ class StatusStorage:
         raise AssertionError("status endpoint must not load shards")
 
 
+<<<<<<< HEAD
 def test_sharding_is_disabled_in_default_settings(settings):
     assert settings.sharding.enabled is False
+=======
+def test_simulation_manager_is_disabled_in_default_settings(settings):
+    assert settings.sharding.enabled is False
+    assert settings.resident_model.backend == "llama_cpp_sharded"
+    assert settings.resident_model.fallback_backend is None
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     assert settings.sharding.max_p95_latency_s == 30.0
     assert settings.sharding.simulation_model == "qwen3.5:4b"
 
@@ -44,7 +58,11 @@ def test_sharding_budget_cannot_exceed_hardware_budget(tmp_path):
         load_settings(path, environ={})
 
 
+<<<<<<< HEAD
 def test_disabled_shard_status_is_read_only(settings, tmp_path):
+=======
+def test_native_shard_status_is_read_only_without_simulation_manager(settings, tmp_path):
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     settings.paths.logs_dir = tmp_path / "logs"
     settings.paths.indexes_dir = tmp_path / "indexes"
     settings.paths.cache_dir = tmp_path / "cache"
@@ -52,8 +70,17 @@ def test_disabled_shard_status_is_read_only(settings, tmp_path):
     with TestClient(app) as client:
         response = client.get("/v1/shards/status")
     assert response.status_code == 200
+<<<<<<< HEAD
     assert response.json()["enabled"] is False
     assert response.json()["runtime_attached"] is False
+=======
+    body = response.json()
+    assert body["enabled"] is True
+    assert body["runtime_attached"] is False
+    assert body["executor"]["runtime_attached"] is False
+    assert "telemetry" not in body
+    assert "Native llama.cpp layer shards" in body["note"]
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 def test_shard_status_reports_inventory_and_external_ram_without_loading(settings, tmp_path):
@@ -76,9 +103,16 @@ def test_shard_status_reports_inventory_and_external_ram_without_loading(setting
     assert response.status_code == 200
     assert body["enabled"] is True
     assert body["runtime_attached"] is False
+<<<<<<< HEAD
     assert body["manifest_count"] == 13
     assert len(body["installed_names"]) == 14
     assert body["shard_count"] == 566
     assert body["measured_moe_expert_shards"] == 0
+=======
+    assert body["manifest_count"] == 7
+    assert len(body["installed_names"]) == 8
+    assert body["shard_count"] == 562
+    assert body["measured_moe_expert_shards"] == 83
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     assert body["external_loaded_model_bytes"] == round(1.5 * BYTES_PER_GB)
     assert body["telemetry"]["loads"] == 0

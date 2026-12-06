@@ -1,4 +1,5 @@
 import asyncio
+<<<<<<< HEAD
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
@@ -7,6 +8,19 @@ import pytest
 from literesident.config import BYTES_PER_GB
 from literesident.models import (
     BackendError,
+=======
+import json
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+
+import psutil
+import pytest
+
+from qwencpu.config import BYTES_PER_GB
+from qwencpu.models import (
+    BackendError,
+    BackendHTTPError,
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     BackendTimeoutError,
     BackendUnavailableError,
     FinishReason,
@@ -16,6 +30,7 @@ from literesident.models import (
     ResidentModel,
     StreamEvent,
 )
+<<<<<<< HEAD
 from literesident.models.base import ChatMessage, LoadedModel
 from literesident.models.context import ContextOverflowError
 from literesident.models.registry import EstimateSource, ModelRegistry, ModelRole, ModelSpec
@@ -24,6 +39,20 @@ from tests.fakes import FakeBackend, completion_events
 
 def install_backends(monkeypatch, settings, backends):
     settings.resident_model.model_name = "test-model"
+=======
+from qwencpu.models.base import BackendStatus, ChatMessage, LoadedModel
+from qwencpu.models.context import ContextOverflowError
+from qwencpu.models.registry import EstimateSource, ModelRegistry, ModelRole, ModelSpec
+from qwencpu.models.sharded_llama_cpp import ShardedLlamaCppBackend
+from tests.fakes import FakeBackend, completion_events
+
+
+def install_backends(monkeypatch, settings, backends, model_specs=None):
+    primary = "ollama" if "ollama" in backends else next(iter(backends))
+    settings.resident_model.model_name = "test-model"
+    settings.resident_model.backend = primary
+    settings.deep_model.backend = primary
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     settings.resident_model.fallback_backend = "llama_cpp" if "llama_cpp" in backends else None
     settings.resident_model.fallback_model_name = "fallback-model"
     settings.hardware.min_free_after_load_gb = 0
@@ -31,6 +60,7 @@ def install_backends(monkeypatch, settings, backends):
     settings.backends.ollama.process_names = ()
     settings.backends.llama_cpp.process_names = ()
     monkeypatch.setattr(
+<<<<<<< HEAD
         "literesident.models.resident.build_backend",
         lambda name, configured: backends[name],
     )
@@ -44,6 +74,21 @@ def install_backends(monkeypatch, settings, backends):
             for name in ("test-model", "fallback-model")
         }
     )
+=======
+        "qwencpu.models.resident.build_backend",
+        lambda name, configured: backends[name],
+    )
+    specs = {
+        name: ModelSpec(
+            name=name,
+            estimated_ram_gb=0.5,
+            estimate_source=EstimateSource.CONFIGURED,
+        )
+        for name in ("test-model", "fallback-model")
+    }
+    specs.update(model_specs or {})
+    registry = ModelRegistry(specs)
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     return ResidentModel(settings, registry)
 
 
@@ -115,6 +160,48 @@ def test_generate_uses_cpu_settings_and_returns_text(settings, monkeypatch):
     assert request.thinking is False
 
 
+<<<<<<< HEAD
+=======
+def test_profile_cpu_threads_override_beats_the_global_setting(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+                cpu_threads=10,
+            )
+        },
+    )
+    asyncio.run(resident.generate("Hello", max_tokens=32))
+    request = backend.requests[0]
+    assert request.num_thread == 10
+    assert settings.hardware.cpu_threads == 16
+
+
+def test_profile_without_a_thread_override_keeps_the_global_setting(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+            )
+        },
+    )
+    asyncio.run(resident.generate("Hello", max_tokens=32))
+    assert backend.requests[0].num_thread == settings.hardware.cpu_threads
+
+
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 def test_unreachable_primary_selects_fallback(settings, monkeypatch):
     primary = FakeBackend("ollama", reachable=False)
     fallback = FakeBackend(
@@ -390,9 +477,15 @@ def test_continuation_remembers_model_proven_active_by_previous_turn(settings, m
                 yield StreamEvent(text="\n```\nDone.")
                 yield completion_event()
 
+<<<<<<< HEAD
     monkeypatch.setattr("literesident.models.resident.OllamaBackend", TransientLoadedBackend)
     monkeypatch.setattr(
         "literesident.models.guard.psutil.virtual_memory",
+=======
+    monkeypatch.setattr("qwencpu.models.resident.OllamaBackend", TransientLoadedBackend)
+    monkeypatch.setattr(
+        "qwencpu.models.guard.psutil.virtual_memory",
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
         lambda: SimpleNamespace(
             available=0.25 * BYTES_PER_GB,
             used=31.75 * BYTES_PER_GB,
@@ -528,6 +621,140 @@ def test_context_overflow_is_rejected_before_backend_call(settings, monkeypatch)
     assert backend.requests == []
 
 
+<<<<<<< HEAD
+=======
+def overflow_body(prompt_tokens: int, ctx: int) -> str:
+    return json.dumps(
+        {
+            "error": {
+                "code": 400,
+                "message": f"request ({prompt_tokens} tokens) exceeds the available context "
+                f"size ({ctx} tokens), try increasing it",
+                "type": "exceed_context_size_error",
+                "n_prompt_tokens": prompt_tokens,
+                "n_ctx": ctx,
+            }
+        }
+    )
+
+
+def chat_history():
+    return [
+        ChatMessage(role="user", content="first question about the quarterly report"),
+        ChatMessage(role="assistant", content="first answer with a summary of the report"),
+        ChatMessage(role="user", content="second question about the revenue lines"),
+        ChatMessage(role="assistant", content="second answer listing the revenue lines"),
+    ]
+
+
+def ask_about_history(resident, **kwargs):
+    return resident.generate(
+        "And the margins?",
+        system_prompt="Be concise.",
+        context=chat_history(),
+        max_tokens=32,
+        **kwargs,
+    )
+
+
+def test_backend_overflow_retried_with_authoritative_token_counts(settings, monkeypatch):
+    backend = scripted_backend(
+        "ollama",
+        [BackendHTTPError(400, overflow_body(240, 256)), completion_events(backend="ollama")],
+    )
+    fallback = FakeBackend(
+        "llama_cpp",
+        events=completion_events(model="fallback-model", backend="llama_cpp"),
+    )
+    resident = install_backends(monkeypatch, settings, {"ollama": backend, "llama_cpp": fallback})
+    settings.resident_model.context_tokens = 256
+
+    result = asyncio.run(ask_about_history(resident))
+
+    assert result.text == "Hello world"
+    first, second = backend.requests
+    assert len(first.context) == 4
+    assert 0 < len(second.context) < len(first.context)
+    assert second.context[-1].content == first.context[-1].content
+    assert fallback.requests == []
+
+
+def test_backend_overflow_retry_is_bounded_to_one_attempt(settings, monkeypatch):
+    backend = scripted_backend(
+        "ollama",
+        [
+            BackendHTTPError(400, overflow_body(240, 256)),
+            BackendHTTPError(400, overflow_body(250, 256)),
+            completion_events(backend="ollama"),
+        ],
+    )
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    settings.resident_model.context_tokens = 256
+
+    with pytest.raises(ContextOverflowError, match="the backend needs 250 tokens") as refused:
+        asyncio.run(ask_about_history(resident))
+    assert isinstance(refused.value.__cause__, BackendHTTPError)
+    assert len(backend.requests) == 2
+
+
+def test_backend_overflow_after_partial_output_is_not_retried(settings, monkeypatch):
+    class OverflowingHalfAnswer(FakeBackend):
+        async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
+            self.requests.append(request)
+            yield StreamEvent(text="partial")
+            raise BackendHTTPError(400, overflow_body(240, 256))
+
+    backend = OverflowingHalfAnswer("ollama")
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    settings.resident_model.context_tokens = 256
+
+    async def run():
+        events = []
+        with pytest.raises(ContextOverflowError, match="the backend needs 240 tokens"):
+            async for event in resident.stream(
+                "And the margins?",
+                system_prompt="Be concise.",
+                context=chat_history(),
+                max_tokens=32,
+            ):
+                events.append(event)
+        return events
+
+    events = asyncio.run(run())
+    assert events[0].text == "partial"
+    assert len(backend.requests) == 1
+
+
+def test_backend_overflow_with_an_unaffordable_window_is_reported_clearly(settings, monkeypatch):
+    backend = scripted_backend("ollama", [BackendHTTPError(400, overflow_body(480, 416))])
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    history = [*chat_history(), ChatMessage(role="assistant", content="x" * 1_600)]
+
+    with pytest.raises(ContextOverflowError, match="leaving no room"):
+        asyncio.run(
+            resident.generate(
+                "And the margins?",
+                system_prompt="Be concise.",
+                context=history,
+                max_tokens=32,
+            )
+        )
+    assert len(backend.requests) == 1
+
+
+def test_other_backend_http_errors_are_not_retried(settings, monkeypatch):
+    backend = scripted_backend(
+        "ollama", [BackendHTTPError(500, '{"error":{"type":"server_error"}}')]
+    )
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    settings.resident_model.context_tokens = 256
+
+    with pytest.raises(BackendHTTPError, match="server_error"):
+        asyncio.run(ask_about_history(resident))
+    assert len(backend.requests) == 1
+
+
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 def test_ram_refusal_happens_before_backend_call(settings, monkeypatch):
     backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
@@ -538,7 +765,11 @@ def test_ram_refusal_happens_before_backend_call(settings, monkeypatch):
 
 
 def test_cold_ollama_model_is_preloaded_before_generation(settings, monkeypatch):
+<<<<<<< HEAD
     monkeypatch.setattr("literesident.models.resident.OllamaBackend", FakeBackend)
+=======
+    monkeypatch.setattr("qwencpu.models.resident.OllamaBackend", FakeBackend)
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
     result = asyncio.run(resident.generate("Hello"))
@@ -566,7 +797,11 @@ def test_concurrent_cold_requests_share_one_ollama_load(settings, monkeypatch):
             self.active_loads -= 1
             self.loaded.append(LoadedModel(name=request.model))
 
+<<<<<<< HEAD
     monkeypatch.setattr("literesident.models.resident.OllamaBackend", BlockingBackend)
+=======
+    monkeypatch.setattr("qwencpu.models.resident.OllamaBackend", BlockingBackend)
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     backend = BlockingBackend()
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
 
@@ -585,8 +820,55 @@ def test_concurrent_cold_requests_share_one_ollama_load(settings, monkeypatch):
     assert backend.peak_loads == 1
 
 
+<<<<<<< HEAD
 def test_automatic_cold_load_still_checks_ram_first(settings, monkeypatch):
     monkeypatch.setattr("literesident.models.resident.OllamaBackend", FakeBackend)
+=======
+def test_concurrent_different_ollama_models_recheck_aggregate_ram(settings, monkeypatch):
+    class BlockingBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__("ollama", events=completion_events(backend="ollama"))
+            self.load_started = asyncio.Event()
+            self.release_load = asyncio.Event()
+
+        async def preload(self, request: GenerationRequest) -> None:
+            self.load_requests.append(request)
+            self.load_started.set()
+            await self.release_load.wait()
+            self.loaded.append(LoadedModel(name=request.model))
+
+    monkeypatch.setattr("qwencpu.models.resident.OllamaBackend", BlockingBackend)
+    fake_memory = psutil.virtual_memory()._replace(available=24 * BYTES_PER_GB)
+    monkeypatch.setattr(
+        "qwencpu.models.guard.psutil",
+        SimpleNamespace(virtual_memory=lambda: fake_memory),
+    )
+    backend = BlockingBackend()
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    settings.hardware.max_model_ram_gb = 20
+    resident._guard._registry._specs["test-model:latest"].estimated_ram_gb = 12
+    resident._guard._registry._specs["fallback-model:latest"].estimated_ram_gb = 12
+
+    async def run():
+        first = asyncio.create_task(resident.generate("first"))
+        await backend.load_started.wait()
+        second = asyncio.create_task(resident.generate("second", model="fallback-model"))
+        await asyncio.sleep(0)
+        assert len(backend.load_requests) == 1
+        backend.release_load.set()
+        return await asyncio.gather(first, second, return_exceptions=True)
+
+    results = asyncio.run(run())
+    assert results[0].text == "Hello world"
+    assert isinstance(results[1], RamBudgetError)
+    assert "total projected RAM" in str(results[1])
+    assert [request.model for request in backend.load_requests] == ["test-model"]
+    assert len(backend.requests) == 1
+
+
+def test_automatic_cold_load_still_checks_ram_first(settings, monkeypatch):
+    monkeypatch.setattr("qwencpu.models.resident.OllamaBackend", FakeBackend)
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
     resident._guard._registry._specs["test-model:latest"].estimated_ram_gb = 30
@@ -652,6 +934,47 @@ def test_registered_deep_model_uses_its_own_cpu_profile(settings, monkeypatch):
     assert request.keep_alive == "300s"
 
 
+<<<<<<< HEAD
+=======
+def test_registered_coding_model_uses_guarded_cpu_defaults(settings, monkeypatch):
+    real = psutil.virtual_memory()
+    monkeypatch.setattr(
+        "qwencpu.models.guard.psutil.virtual_memory",
+        lambda: real._replace(available=24 * BYTES_PER_GB),
+    )
+    backend = FakeBackend(
+        "ollama",
+        events=completion_events(model="qwen2.5-coder:7b", backend="ollama"),
+    )
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    resident._registry._specs["qwen2.5-coder:7b"] = ModelSpec(
+        name="qwen2.5-coder:7b",
+        role=ModelRole.RESIDENT,
+        backend="ollama",
+        context_tokens=4096,
+        estimated_ram_gb=6.0,
+        estimate_source=EstimateSource.CONFIGURED,
+        temperature=0.7,
+        top_p=0.8,
+        top_k=20,
+        max_tokens=512,
+        thinking=False,
+    )
+    result = asyncio.run(resident.generate("Write a Python function", model="qwen2.5-coder:7b"))
+    request = backend.requests[0]
+    assert result.stats.model == "qwen2.5-coder:7b"
+    assert request.context_tokens == 4096
+    assert request.temperature == 0.7
+    assert request.top_p == 0.8
+    assert request.top_k == 20
+    assert request.max_tokens == 512
+    assert request.thinking is False
+    assert request.num_gpu == 0
+    assert request.num_thread == settings.hardware.cpu_threads
+    assert request.keep_alive == "30m"
+
+
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 def test_unload_models_releases_requested_backend_model(settings, monkeypatch):
     backend = FakeBackend("ollama", loaded=[LoadedModel(name="test-model")])
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
@@ -660,6 +983,34 @@ def test_unload_models_releases_requested_backend_model(settings, monkeypatch):
     assert backend.loaded == []
 
 
+<<<<<<< HEAD
+=======
+def test_sharded_unload_does_not_require_native_inventory(settings, monkeypatch):
+    backend = ShardedLlamaCppBackend(settings)
+    backend._active_manifest = SimpleNamespace(model="test-model")
+    unloaded: list[str] = []
+
+    async def reachable():
+        return BackendStatus(reachable=True, version="sharded-test")
+
+    async def unavailable():
+        raise BackendError("native status unavailable")
+
+    async def unload_model(model_name: str) -> None:
+        unloaded.append(model_name)
+
+    monkeypatch.setattr(backend, "ping", reachable)
+    monkeypatch.setattr(backend, "loaded_models", unavailable)
+    monkeypatch.setattr(backend, "unload_model", unload_model)
+    resident = install_backends(
+        monkeypatch, settings, {"llama_cpp_sharded": backend}
+    )
+
+    assert asyncio.run(resident.unload_models()) == ["test-model"]
+    assert unloaded == ["test-model"]
+
+
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 def test_preload_uses_cpu_profile_and_reports_loaded_model(settings, monkeypatch):
     backend = FakeBackend("ollama")
     resident = install_backends(monkeypatch, settings, {"ollama": backend})
@@ -682,3 +1033,95 @@ def test_preload_ram_refusal_happens_before_backend_call(settings, monkeypatch):
     with pytest.raises(RamBudgetError):
         asyncio.run(resident.preload())
     assert backend.load_requests == []
+<<<<<<< HEAD
+=======
+
+
+def test_sharded_generation_serializes_model_access(settings, monkeypatch):
+    class BlockingShardedBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__(
+                "llama_cpp_sharded", events=completion_events(backend="llama_cpp_sharded")
+            )
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.active = 0
+            self.peak_active = 0
+
+        async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
+            self.requests.append(request)
+            self.active += 1
+            self.peak_active = max(self.peak_active, self.active)
+            try:
+                if len(self.requests) == 1:
+                    self.started.set()
+                    await self.release.wait()
+                for event in self.events:
+                    yield event
+            finally:
+                self.active -= 1
+
+    settings.resident_model.backend = "llama_cpp_sharded"
+    backend = BlockingShardedBackend()
+    resident = install_backends(
+        monkeypatch, settings, {"llama_cpp_sharded": backend}
+    )
+
+    async def run():
+        first = asyncio.create_task(resident.generate("first"))
+        await backend.started.wait()
+        second = asyncio.create_task(resident.generate("second"))
+        await asyncio.sleep(0)
+        assert len(backend.requests) == 1
+        backend.release.set()
+        return await asyncio.gather(first, second)
+
+    results = asyncio.run(run())
+    assert [result.text for result in results] == ["Hello world", "Hello world"]
+    assert backend.peak_active == 1
+
+
+def test_restore_native_runtime_delegates_to_the_configured_shard_backend(settings, monkeypatch):
+    resident = ResidentModel(settings, ModelRegistry({}))
+    backend = resident._backend("llama_cpp_sharded")
+    assert isinstance(backend, ShardedLlamaCppBackend)
+    calls = []
+
+    async def restore():
+        calls.append(True)
+        return {"adopted": True, "model": "qwen38-27b-cpu", "reaped": 1, "error": None}
+
+    monkeypatch.setattr(backend, "restore", restore)
+
+    assert asyncio.run(resident.restore_native_runtime()) == {
+        "adopted": True,
+        "model": "qwen38-27b-cpu",
+        "reaped": 1,
+        "error": None,
+    }
+    assert calls == [True]
+
+
+def test_admission_restores_the_native_runtime_before_the_ram_guard(settings, monkeypatch):
+    sharded = ShardedLlamaCppBackend(settings)
+    resident = install_backends(monkeypatch, settings, {"llama_cpp_sharded": sharded})
+    calls = []
+
+    async def restore():
+        calls.append("restore")
+        return {"adopted": True, "model": "test-model", "reaped": 0, "error": None}
+
+    async def loaded_models():
+        calls.append("loaded")
+        return [LoadedModel(name="test-model")]
+
+    monkeypatch.setattr(sharded, "restore", restore)
+    monkeypatch.setattr(sharded, "loaded_models", loaded_models)
+
+    request = GenerationRequest(model="test-model", prompt="hi", max_tokens=8)
+    asyncio.run(
+        resident._ensure_backend_ready("llama_cpp_sharded", sharded, request, "resident")
+    )
+
+    assert calls == ["restore", "loaded"]
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)

@@ -6,19 +6,31 @@ from collections.abc import Callable
 
 import pytest
 
+<<<<<<< HEAD
 from literesident.models.sharding.manager import (
+=======
+from qwencpu.models.sharding.manager import (
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     ModelShardManager,
     ShardAdmissionError,
     ShardRequestPlan,
 )
+<<<<<<< HEAD
 from literesident.models.sharding.manifest import (
+=======
+from qwencpu.models.sharding.manifest import (
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     KVCacheProfile,
     ManifestError,
     ModelManifest,
     ShardCatalog,
     ShardSpec,
 )
+<<<<<<< HEAD
 from literesident.models.sharding.storage import (
+=======
+from qwencpu.models.sharding.storage import (
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     ByteShardStorage,
     MmapShardStorage,
     ShardStorageError,

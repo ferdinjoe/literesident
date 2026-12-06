@@ -1,0 +1,715 @@
+import asyncio
+import csv
+import itertools
+import json
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from qwencpu.config import PerformanceContextSettings, Settings
+from qwencpu.memory.rolling_memory import (
+    ConservativeTokenCounter,
+    RetrievedChunk,
+    TranscriptStore,
+)
+from qwencpu.models.base import (
+    FinishReason,
+    GenerationRequest,
+    GenerationResult,
+    GenerationStats,
+)
+from qwencpu.models.ollama import _chat_payload as ollama_payload
+from qwencpu.models.openai_compat import _chat_payload as openai_payload
+from qwencpu.models.openai_compat import _SseStreamParser
+from qwencpu.performance import (
+    BenchmarkPrompt,
+    BenchmarkRun,
+    BottleneckKind,
+    ContextOptimizer,
+    ContextPolicy,
+    ResourceSampler,
+    SamplerSummary,
+    ShardSnapshot,
+    aggregate_runs,
+    assess_bottleneck,
+    compress_chunk,
+    compress_chunks,
+    plan_document,
+    run_benchmark,
+    segment_document,
+)
+from qwencpu.performance import sampler as sampler_module
+from qwencpu.performance.benchmark import BenchmarkReport, BottleneckInputs
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_performance_defaults(settings):
+    perf = settings.performance
+    assert perf.benchmark.repeats == 5
+    assert perf.benchmark.warmup_runs == 1
+    assert perf.benchmark.max_tokens == 128
+    assert perf.benchmark.seed == 42
+    assert perf.context.context_tokens == 4096
+    assert perf.context.output_reserve_tokens == 1024
+    assert perf.context.memory_digest_tokens == 300
+    assert perf.context.retrieval_tokens == 600
+    assert perf.context.recent_transcript_tokens == 800
+    assert perf.context.document_segment_tokens == 1200
+    assert perf.context.max_retrieved_chunks == 5
+
+
+def test_performance_context_allocations_must_fit():
+    with pytest.raises(ValidationError):
+        PerformanceContextSettings(
+            context_tokens=4096,
+            output_reserve_tokens=1024,
+            memory_digest_tokens=2000,
+            retrieval_tokens=600,
+            recent_transcript_tokens=800,
+        )
+    with pytest.raises(ValidationError):
+        PerformanceContextSettings(context_tokens=4096, output_reserve_tokens=4096)
+
+
+def test_performance_context_cannot_exceed_resident(settings):
+    raw = settings.model_dump(mode="python")
+    raw["performance"]["context"]["context_tokens"] = settings.resident_model.context_tokens + 1
+    raw["performance"]["context"]["output_reserve_tokens"] = 1024
+    with pytest.raises(ValidationError):
+        Settings.model_validate(raw)
+
+
+def test_policy_uses_hard_caps(settings):
+    policy = ContextPolicy.from_settings(settings.performance.context)
+    assert policy.prompt_budget_tokens == 3072
+    rolling = policy.as_rolling_settings()
+    assert rolling.digest_token_limit == 300
+    assert rolling.retrieval_token_limit == 600
+    assert rolling.recent_window_tokens == 800
+
+
+def _inputs(**overrides):
+    values = {
+        "context_tokens": 4096,
+        "output_reserve_tokens": 1024,
+        "prompt_tokens": 1000,
+        "generated_tokens": 128,
+        "prompt_tokens_per_second": 100.0,
+        "decode_tokens_per_second": 2.5,
+        "time_to_first_token_s": 20.0,
+        "cpu_utilization_percent": 80.0,
+        "peak_cpu_utilization_percent": 95.0,
+        "frequency_drop_fraction": 0.0,
+        "thermal_sensor_available": False,
+        "read_bytes_per_generated_token": 1024.0,
+        "shard_hit_rate": 0.9,
+        "speculative_enabled": False,
+        "speculative_acceptance_rate": None,
+    }
+    values.update(overrides)
+    return BottleneckInputs(**values)
+
+
+def test_bottleneck_thermal_first():
+    result = assess_bottleneck(_inputs(frequency_drop_fraction=0.25))
+    assert result.primary == BottleneckKind.THERMAL_THROTTLING
+    assert "temperature" in " ".join(result.recommendations).casefold()
+
+
+def test_bottleneck_ssd_reads():
+    result = assess_bottleneck(_inputs(read_bytes_per_generated_token=128 * 2**20))
+    assert result.primary == BottleneckKind.SSD_SHARD_IO
+
+
+def test_bottleneck_speculative_overhead():
+    result = assess_bottleneck(
+        _inputs(speculative_enabled=True, speculative_acceptance_rate=0.2)
+    )
+    assert result.primary == BottleneckKind.SPECULATIVE_OVERHEAD
+
+
+def test_bottleneck_context_pressure():
+    result = assess_bottleneck(_inputs(prompt_tokens=3800, decode_tokens_per_second=2.5))
+    assert result.primary == BottleneckKind.CONTEXT_KV
+    assert "optimizer" in " ".join(result.recommendations)
+
+
+def test_bottleneck_shard_window_smaller_than_stream():
+    result = assess_bottleneck(
+        _inputs(
+            shard_window_bytes=512 * 2**20,
+            stream_bytes=8_807_383_040,
+            decode_tokens_per_second=0.2,
+        )
+    )
+    assert result.primary == BottleneckKind.SHARD_WINDOW_THRASH
+    assert "shard_window_mib" in " ".join(result.recommendations)
+    assert any("does not cover" in item for item in result.evidence)
+
+
+def test_bottleneck_covered_window_falls_through_to_bandwidth():
+    result = assess_bottleneck(
+        _inputs(
+            shard_window_bytes=9216 * 2**20,
+            stream_bytes=8_807_383_040,
+            cpu_utilization_percent=90.0,
+        )
+    )
+    assert result.primary == BottleneckKind.MEMORY_BANDWIDTH
+
+
+def test_bottleneck_memory_bandwidth_and_no_storage_substitute():
+    result = assess_bottleneck(_inputs(cpu_utilization_percent=90.0))
+    assert result.primary == BottleneckKind.MEMORY_BANDWIDTH
+    text = " ".join(result.recommendations)
+    assert "do not expect a ram disk" in text.casefold()
+    assert "smaller or lower-bit model" in text.casefold()
+
+
+def test_bottleneck_memory_bandwidth_accepts_half_busy_decode():
+    result = assess_bottleneck(
+        _inputs(cpu_utilization_percent=49.3, peak_cpu_utilization_percent=70.1)
+    )
+    assert result.primary == BottleneckKind.MEMORY_BANDWIDTH
+
+
+def test_bottleneck_low_cpu_without_peak_stays_insufficient():
+    result = assess_bottleneck(
+        _inputs(cpu_utilization_percent=30.0, peak_cpu_utilization_percent=35.0)
+    )
+    assert result.primary == BottleneckKind.INSUFFICIENT_EVIDENCE
+
+
+def test_bottleneck_cpu_compute():
+    result = assess_bottleneck(
+        _inputs(prompt_tokens_per_second=3.0, decode_tokens_per_second=2.5)
+    )
+    assert result.primary == BottleneckKind.CPU_COMPUTE
+
+
+def test_bottleneck_insufficient_evidence():
+    result = assess_bottleneck(
+        _inputs(
+            prompt_tokens_per_second=None,
+            decode_tokens_per_second=None,
+            cpu_utilization_percent=None,
+            frequency_drop_fraction=None,
+            read_bytes_per_generated_token=None,
+            shard_hit_rate=None,
+        )
+    )
+    assert result.primary == BottleneckKind.INSUFFICIENT_EVIDENCE
+    assert result.confidence == "low"
+
+
+def test_bottleneck_reports_processor_performance_evidence():
+    result = assess_bottleneck(
+        _inputs(
+            mean_processor_performance_percent=72.0,
+            min_processor_performance_percent=68.0,
+        )
+    )
+    assert any("of nominal clock (min 68%)" in item for item in result.evidence)
+
+
+def test_shard_snapshot_delta_and_prefetch_unavailable():
+    assert ShardSnapshot.from_status({"runtime_attached": False}) is None
+    before = ShardSnapshot.from_status(
+        {
+            "runtime_attached": True,
+            "stream_shards": 65,
+            "stream_bytes": 10,
+            "window_bytes": 20,
+            "hits": 10,
+            "misses": 10,
+            "maps": 4,
+            "unmaps": 2,
+            "peak_mapped_bytes": 30,
+        }
+    )
+    after = ShardSnapshot.from_status(
+        {
+            "runtime_attached": True,
+            "stream_shards": 65,
+            "stream_bytes": 10,
+            "window_bytes": 20,
+            "hits": 18,
+            "misses": 12,
+            "maps": 7,
+            "unmaps": 5,
+            "peak_mapped_bytes": 30,
+        }
+    )
+    delta = after.delta(before)
+    assert delta.hits == 8 and delta.misses == 2
+    assert delta.hit_rate == pytest.approx(0.8)
+    assert delta.maps == 3
+    assert delta.prefetch_accuracy is None
+
+
+def _stats(**overrides):
+    values = dict(
+        model="test-model",
+        backend="llama_cpp_sharded",
+        prompt_tokens=1000,
+        completion_tokens=128,
+        token_counts="backend",
+        time_to_first_token_s=20.0,
+        total_latency_s=70.0,
+        tokens_per_second=2.5,
+        backend_tokens_per_second=2.5,
+        prompt_tokens_per_second=100.0,
+        peak_backend_rss_gb=9.0,
+        peak_cpu_percent=90.0,
+    )
+    values.update(overrides)
+    return GenerationStats(**values)
+
+
+def _summary(**overrides):
+    values = dict(
+        duration_s=70.0,
+        sample_count=4,
+        mean_cpu_percent=80.0,
+        peak_cpu_percent=95.0,
+        per_core_mean_percent=(80.0, 70.0),
+        per_core_peak_percent=(99.0, 95.0),
+        mean_frequency_mhz=2300.0,
+        min_frequency_mhz=2290.0,
+        max_frequency_mhz=2300.0,
+        frequency_drop_fraction=0.0,
+        thermal_sensor_available=False,
+        peak_backend_rss_gb=9.2,
+        min_available_ram_gb=12.0,
+        mean_available_ram_gb=13.0,
+        process_read_bytes=512 * 1024,
+        process_write_bytes=1024,
+        read_bytes_per_generated_token=4096.0,
+    )
+    values.update(overrides)
+    return SamplerSummary(**values)
+
+
+def _run(prompt_name="explain", repeat=0, decode=2.5):
+    return BenchmarkRun(
+        prompt_name=prompt_name,
+        repeat=repeat,
+        text_sha256="a" * 64,
+        text_chars=500,
+        finish_reason=FinishReason.STOP,
+        stats=_stats(backend_tokens_per_second=decode, tokens_per_second=decode),
+        sampler=_summary(),
+        decode_tokens_per_second=decode,
+    )
+
+
+def test_aggregate_runs_reports_mean_and_stdev():
+    runs = [_run(repeat=index, decode=value) for index, value in enumerate([2.0, 2.5, 3.0])]
+    item = aggregate_runs(runs)
+    assert item.runs == 3
+    assert item.decode_tokens_per_second_mean == pytest.approx(2.5)
+    assert item.decode_tokens_per_second_median == pytest.approx(2.5)
+    assert item.decode_tokens_per_second_stdev is not None
+    assert item.peak_backend_rss_gb_max == pytest.approx(9.2)
+
+
+def _report(runs):
+    prompts = (BenchmarkPrompt(name="explain", prompt="Explain it."),)
+    overall = aggregate_runs(runs)
+    return BenchmarkReport(
+        created_at="2026-11-29T00:00:00+00:00",
+        model="test-model",
+        backend="llama_cpp_sharded",
+        cpu_threads=16,
+        context_tokens=4096,
+        output_reserve_tokens=1024,
+        temperature=0.0,
+        seed=42,
+        repeats=len(runs),
+        warmup_runs=1,
+        max_tokens=128,
+        prompts=prompts,
+        runs=tuple(runs),
+        aggregates={"explain": overall},
+        overall=overall,
+        bottleneck=assess_bottleneck(_inputs()),
+        notes=("KV-cache bytes are not reported.",),
+    )
+
+
+def test_report_csv_markdown_and_json(tmp_path):
+    report = _report([_run(repeat=0), _run(repeat=1, decode=2.7)])
+    report.write_csv(tmp_path / "runs.csv")
+    report.write_markdown(tmp_path / "report.md")
+    with (tmp_path / "runs.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 2
+    assert rows[0]["decode_tokens_per_second"] == "2.5"
+    assert rows[0]["shard_hit_rate"] == ""
+    assert rows[0]["kv_cache_bytes"] == ""
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "Decode throughput by prompt" in markdown
+    assert "Bottleneck" in markdown
+    assert "KV-cache bytes" in markdown
+    payload = json.loads(report.to_json())
+    assert payload["overall"]["runs"] == 2
+
+
+def test_seed_reaches_both_backend_payloads():
+    request = GenerationRequest(model="m", prompt="p", seed=7)
+    from qwencpu.config import OpenAiCompatEndpointSettings
+
+    assert (
+        openai_payload(
+            request,
+            OpenAiCompatEndpointSettings(base_url="http://127.0.0.1:8080/v1"),
+        )["seed"]
+        == 7
+    )
+    assert ollama_payload(request)["options"]["seed"] == 7
+    assert "seed" not in ollama_payload(GenerationRequest(model="m", prompt="p"))["options"]
+
+
+def test_llama_prompt_timings_are_parsed():
+    parser = _SseStreamParser("http://127.0.0.1:8080/v1")
+    parser.feed(
+        'data: {"timings": {"prompt_per_second": 123.5, "predicted_per_second": 4.25}}'
+    )
+    assert parser.prompt_tokens_per_second == pytest.approx(123.5)
+    assert parser.backend_tokens_per_second == pytest.approx(4.25)
+
+
+class FakeResident:
+    def __init__(self):
+        self.calls = []
+        self.hits = 100
+        self.closed = False
+        self.preloaded = False
+
+    async def preload(self):
+        self.preloaded = True
+        return {"loaded": True}
+
+    async def shard_status(self):
+        self.hits += 5
+        return {
+            "runtime_attached": True,
+            "stream_shards": 65,
+            "stream_bytes": 1000,
+            "window_bytes": 512 * 1024 * 1024,
+            "hits": self.hits,
+            "misses": 5,
+        }
+
+    async def generate(self, prompt, *, max_tokens=None, temperature=None, seed=None):
+        self.calls.append((prompt, max_tokens, temperature, seed))
+        return GenerationResult(
+            text=f"answer to {prompt}",
+            finish_reason=FinishReason.STOP,
+            stats=_stats(completion_tokens=16),
+        )
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeSampler:
+    def __init__(self, names, interval):
+        self.names = names
+        self.interval = interval
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    def summary(self, generated_tokens=None):
+        return _summary(
+            read_bytes_per_generated_token=(
+                512 * 1024 / generated_tokens if generated_tokens else None
+            )
+        )
+
+
+def test_run_benchmark_orchestrates_runs_and_artifacts(settings, tmp_path):
+    resident = FakeResident()
+    prompts = (
+        BenchmarkPrompt(name="one", prompt="First prompt", max_tokens=8),
+        BenchmarkPrompt(name="two", prompt="Second prompt", max_tokens=16),
+    )
+    report = run(
+        run_benchmark(
+            settings,
+            resident,
+            prompts=prompts,
+            repeats=2,
+            warmup=1,
+            max_tokens=32,
+            seed=42,
+            temperature=0.0,
+            sampler_factory=FakeSampler,
+            output_dir=tmp_path,
+        )
+    )
+    assert resident.preloaded is True
+    assert resident.closed is True
+    assert len(report.runs) == 4
+    assert len(resident.calls) == 6
+    assert all(call[2] == 0.0 and call[3] == 42 for call in resident.calls)
+    assert resident.calls[0][1] == 8
+    assert report.runs[0].shard is not None
+    assert report.runs[0].shard.hit_rate == pytest.approx(1.0)
+    assert report.runs[0].kv_cache_bytes is None
+    assert report.runs[0].speculative_acceptance_rate is None
+    for name in ("runs.csv", "report.md", "report.json", "outputs.json"):
+        assert (tmp_path / name).is_file()
+
+
+class _NoClock:
+    def read(self):
+        return None
+
+    def close(self):
+        pass
+
+
+class _CyclicClock:
+    def __init__(self, values):
+        self._values = itertools.cycle(values)
+
+    def read(self):
+        return next(self._values)
+
+    def close(self):
+        pass
+
+
+def test_sampler_summary_tracks_per_core_and_io(monkeypatch):
+    import qwencpu.performance.sampler as sampler_module
+
+    rows = [
+        {
+            "pid": 10,
+            "ppid": 1,
+            "name": "llama-server.exe",
+            "memory_info": SimpleNamespace(rss=8 * 2**30),
+        },
+        {"pid": 11, "ppid": 10, "name": "child.exe", "memory_info": SimpleNamespace(rss=2**30)},
+    ]
+    calls = {"count": 0}
+
+    class FakeProcess:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def io_counters(self):
+            calls["count"] += 1
+            return SimpleNamespace(
+                read_bytes=calls["count"] * 1000,
+                write_bytes=calls["count"] * 10,
+            )
+
+    def fake_cpu_percent(interval=None, percpu=False):
+        if percpu:
+            return [50.0, 25.0]
+        return 37.5
+
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "process_iter",
+        lambda *a, **k: [SimpleNamespace(info=row) for row in rows],
+    )
+    monkeypatch.setattr(sampler_module.psutil, "Process", FakeProcess)
+    monkeypatch.setattr(sampler_module.psutil, "cpu_percent", fake_cpu_percent)
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "cpu_freq",
+        lambda percpu=False: SimpleNamespace(current=2300.0, max=2500.0),
+    )
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=12 * 2**30, total=32 * 2**30),
+    )
+    monkeypatch.setattr(
+        sampler_module.psutil, "sensors_temperatures", lambda: {}, raising=False
+    )
+
+    async def scenario():
+        sampler = ResourceSampler(("llama-server",), 0, clock=_NoClock())
+        async with sampler:
+            pass
+        return sampler.summary(generated_tokens=10)
+
+    summary = run(scenario())
+    assert summary.sample_count == 2
+    assert summary.mean_cpu_percent == pytest.approx(37.5)
+    assert summary.peak_cpu_percent == pytest.approx(37.5)
+    assert summary.per_core_mean_percent == pytest.approx((50.0, 25.0))
+    assert summary.peak_backend_rss_gb == pytest.approx(9.0)
+    assert summary.min_available_ram_gb == pytest.approx(12.0)
+    assert summary.frequency_drop_fraction == 0.0
+    assert summary.frequency_source == "psutil"
+    assert summary.mean_processor_performance_percent is None
+    assert summary.thermal_sensor_available is False
+    assert summary.process_read_bytes is not None
+    assert summary.read_bytes_per_generated_token == pytest.approx(
+        summary.process_read_bytes / 10
+    )
+    assert any("whole-device" in note for note in summary.notes)
+
+
+def test_sampler_reports_processor_performance_without_a_drop(monkeypatch):
+    monkeypatch.setattr(sampler_module.psutil, "process_iter", lambda *a, **k: [])
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "cpu_percent",
+        lambda interval=None, percpu=False: [40.0, 20.0] if percpu else 30.0,
+    )
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "cpu_freq",
+        lambda percpu=False: SimpleNamespace(current=2300.0, max=2500.0),
+    )
+    monkeypatch.setattr(
+        sampler_module.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=10 * 2**30, total=32 * 2**30),
+    )
+    monkeypatch.setattr(
+        sampler_module.psutil, "sensors_temperatures", lambda: {}, raising=False
+    )
+
+    async def scenario():
+        sampler = ResourceSampler(("llama-server",), 5, clock=_CyclicClock((120.0, 96.0, 72.0)))
+        async with sampler:
+            await asyncio.sleep(0.05)
+        return sampler.summary(generated_tokens=1)
+
+    summary = run(scenario())
+    assert summary.frequency_source == "psutil"
+    assert summary.frequency_drop_fraction == 0.0
+    assert summary.min_processor_performance_percent == 72.0
+    assert summary.mean_processor_performance_percent is not None
+    assert any("not as a drop" in note for note in summary.notes)
+
+
+def _store_with_history(tmp_path):
+    store = TranscriptStore(tmp_path / "transcripts")
+    for index in range(20):
+        store.append(
+            "session-1",
+            role="user" if index % 2 == 0 else "assistant",
+            type="message",
+            text=f"Turn {index}. We decided option {index} because the deadline is fixed. "
+            + "Context evidence sentence. " * 30,
+        )
+    return store
+
+
+def test_context_optimizer_bounds_every_section(tmp_path, settings):
+    store = _store_with_history(tmp_path)
+    total_tokens = sum(entry.token_count or 0 for entry in store.iter_session("session-1"))
+    optimizer = ContextOptimizer(store, ContextPolicy.from_settings(settings.performance.context))
+    optimized = run(
+        optimizer.prepare(
+            "session-1",
+            "Summarize the decisions and the deadline.",
+            system_prompt="You are a terse assistant.",
+        )
+    )
+    assert optimized.fits()
+    assert optimized.prompt_tokens <= 3072
+    assert optimized.content_tokens["memory_digest"] <= 300
+    assert optimized.content_tokens["retrieved_evidence"] <= 600
+    assert optimized.content_tokens["recent_transcript"] <= 800
+    assert optimized.compactions >= 1
+    assert optimized.built.prompt
+    assert "Context evidence sentence" in "".join(
+        section.text for section in optimized.built.sections
+    )
+    assert optimized.prompt_tokens < total_tokens
+    assert 0 < len(optimized.recent_entry_ids) < 20
+
+
+def test_compress_chunk_is_query_aware_and_bounded():
+    counter = ConservativeTokenCounter()
+    text = (
+        "Alpha beta gamma delta. "
+        "Memory bandwidth limits decode throughput. "
+        + "Unrelated filler sentence here. " * 40
+    )
+    chunk = RetrievedChunk(
+        source_id="s1",
+        session_id="session-1",
+        text=text,
+        token_count=counter.count(text),
+    )
+    compressed = compress_chunk(
+        chunk, query="memory bandwidth", token_limit=20, token_counter=counter
+    )
+    assert compressed.token_count <= 20
+    assert compressed.metadata["compressed"] is True
+    assert "bandwidth" in compressed.text.casefold()
+    assert len(compressed.text) < len(text)
+
+
+def test_compress_chunks_caps_count_and_tokens():
+    counter = ConservativeTokenCounter()
+    chunks = tuple(
+        RetrievedChunk(
+            source_id=f"s{index}",
+            session_id="session-1",
+            text="Evidence sentence about throughput. " * 40,
+            token_count=counter.count("Evidence sentence about throughput. " * 40),
+            score=1.0 - index / 10,
+        )
+        for index in range(8)
+    )
+    compressed, original, used = compress_chunks(
+        chunks,
+        query="throughput",
+        token_limit=60,
+        max_chunks=5,
+        token_counter=counter,
+    )
+    assert len(compressed) <= 5
+    assert used <= 60
+    assert used == sum(item.token_count for item in compressed)
+    assert original > used
+
+
+def test_segment_document_splits_long_text():
+    counter = ConservativeTokenCounter()
+    text = "\n\n".join("Paragraph with several factual words. " * 60 for _ in range(8))
+    segments = segment_document(text, 300, counter)
+    assert len(segments) > 1
+    assert all(segment.token_count <= 300 for segment in segments)
+    assert [segment.index for segment in segments] == list(range(len(segments)))
+    assert " ".join(segment.text for segment in segments)
+
+
+def test_plan_document_builds_one_bounded_request_per_segment(settings):
+    counter = ConservativeTokenCounter()
+    policy = ContextPolicy.from_settings(settings.performance.context)
+    text = "\n\n".join("Long document paragraph with facts. " * 120 for _ in range(10))
+    plan = plan_document(
+        text,
+        policy,
+        session_id="session-1",
+        system_prompt="You are a terse assistant.",
+        output_format="Write the next section.",
+        digest="Earlier decisions remain fixed.",
+        token_counter=counter,
+    )
+    assert len(plan.segments) == len(plan.contexts)
+    assert len(plan.contexts) > 1
+    for context in plan.contexts:
+        assert context.prompt_tokens <= policy.prompt_budget_tokens
+        assert context.fits()
+    assert plan.total_tokens == sum(segment.token_count for segment in plan.segments)

@@ -1,7 +1,12 @@
+<<<<<<< HEAD
+=======
+import hashlib
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 import struct
 from pathlib import Path
 
 import pytest
+<<<<<<< HEAD
 
 from literesident.models.sharding import ShardCatalog
 from scripts.inventory_shards import (
@@ -10,6 +15,23 @@ from scripts.inventory_shards import (
     _group_key,
     _kv_profile,
     _tensor_size,
+=======
+import yaml
+
+from qwencpu.models.sharding import ShardCatalog
+from scripts.inventory_shards import (
+    InventoryError,
+    TensorInfo,
+    _blob_path,
+    _group_key,
+    _kv_profile,
+    _manifest_index,
+    _manifest_name,
+    _merge_models,
+    _shard_runs,
+    _tensor_size,
+    build_manifest_from_gguf,
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     read_gguf_tensors,
 )
 
@@ -21,7 +43,11 @@ def _gguf_string(value: str) -> bytes:
     return struct.pack("<Q", len(encoded)) + encoded
 
 
+<<<<<<< HEAD
 def _write_gguf(tmp_path, tensors, *, alignment=None) -> Path:
+=======
+def _write_gguf(tmp_path, tensors, *, alignment=None, metadata_values=()) -> Path:
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     metadata = b""
     metadata_count = 0
     if alignment is not None:
@@ -30,6 +56,13 @@ def _write_gguf(tmp_path, tensors, *, alignment=None) -> Path:
             + struct.pack("<II", 4, alignment)
         )
         metadata_count = 1
+<<<<<<< HEAD
+=======
+    for key, value_type, value in metadata_values:
+        encoded = _gguf_string(value) if value_type == 8 else struct.pack("<I", value)
+        metadata += _gguf_string(key) + struct.pack("<I", value_type) + encoded
+        metadata_count += 1
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     records = b""
     for name, dimensions, tensor_type, offset, _payload_size in tensors:
         records += _gguf_string(name)
@@ -85,6 +118,32 @@ def test_unrecognized_block_tensor_requires_an_explicit_manifest():
     assert _group_key("blk.12.attn_q.weight", "qwen2") == ("dense", 12, ())
 
 
+<<<<<<< HEAD
+=======
+def test_manifest_index_reads_legacy_and_v2_layouts_with_v2_precedence(tmp_path):
+    def write(base: Path, relative: str) -> Path:
+        path = base / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        return path
+
+    legacy = write(tmp_path, "manifests/registry.ollama.ai/library/legacy-model/latest")
+    v2 = write(tmp_path, "manifests-v2/ollama.com/library/new-model/8b")
+    hf = write(tmp_path, "manifests-v2/hf.co/vendor/repo/UD-Q2_K_XL")
+    duplicate = write(tmp_path, "manifests/registry.ollama.ai/library/new-model/8b")
+
+    assert _manifest_name(legacy, tmp_path / "manifests") == "legacy-model:latest"
+    assert _manifest_name(v2, tmp_path / "manifests-v2") == "new-model:8b"
+    assert _manifest_name(hf, tmp_path / "manifests-v2") == "hf.co/vendor/repo:UD-Q2_K_XL"
+
+    index = _manifest_index(tmp_path)
+    assert index["legacy-model:latest"] == legacy
+    assert index["new-model:8b"] == v2
+    assert index["hf.co/vendor/repo:UD-Q2_K_XL"] == hf
+    assert index["new-model:8b"] != duplicate
+
+
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
     catalog = ShardCatalog.load(ROOT / "config" / "shard_manifest.yaml")
     installed_names = sorted(
@@ -92,9 +151,15 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for name in manifest.metadata["installed_names"]
     )
+<<<<<<< HEAD
     assert len(catalog.manifests) == 13
     assert len(installed_names) == 14
     assert len(set(installed_names)) == 14
+=======
+    assert len(catalog.manifests) == 7
+    assert len(installed_names) == 8
+    assert len(set(installed_names)) == 8
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     assert catalog.get("qwen38-27b-cpu").digest == catalog.get(
         "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"
     ).digest
@@ -103,6 +168,35 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for shard in manifest.shards
     )
+<<<<<<< HEAD
+=======
+
+
+def test_generated_inventory_routes_qwen4_fused_experts_without_guessed_bytes():
+    catalog = ShardCatalog.load(ROOT / "config" / "shard_manifest.yaml")
+    qwen4 = catalog.get("qwen4-35b-a3b-cpu")
+    experts = [shard for shard in qwen4.shards if shard.kind == "moe_expert"]
+    assert experts, "the Qwen4 inventory must expose measured expert ranges"
+    assert {len(shard.expert_ids) for shard in experts} == {256}
+    assert {len(range(shard.layer_start, shard.layer_end + 1)) for shard in experts} == {1}
+    lazy = [
+        shard
+        for shard in qwen4.shards
+        if shard.metadata.get("first_tensor") == "per_layer_token_embd.weight"
+    ]
+    assert len(lazy) == 1
+    assert lazy[0].residency == "stream"
+    assert lazy[0].evictable is True
+    pinned = [shard for shard in qwen4.shards if shard.residency == "resident"]
+    assert pinned and all(
+        shard.metadata.get("first_tensor") != "per_layer_token_embd.weight"
+        for shard in pinned
+    )
+
+
+def test_generated_inventory_bounds_every_shard_inside_its_source_blob():
+    catalog = ShardCatalog.load(ROOT / "config" / "shard_manifest.yaml")
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     for manifest in catalog.manifests:
         sizes = manifest.metadata["inference_layer_size_bytes"]
         digests = manifest.metadata["inference_layer_digests"]
@@ -249,3 +343,233 @@ def test_incomplete_per_layer_kv_heads_are_rejected():
     info = _kv_info("qwen35", **{"qwen35.attention.head_count_kv": [4]})
     with pytest.raises(InventoryError, match="per-layer KV head geometry"):
         _kv_profile("qwen35:1b", info, 8)
+<<<<<<< HEAD
+=======
+
+
+QWEN4_MEASURED_SUFFIXES = (
+    "attn_k.weight",
+    "attn_k_norm.weight",
+    "attn_output.weight",
+    "attn_q.weight",
+    "attn_q_norm.weight",
+    "attn_qkv_gate.weight",
+    "attn_v.weight",
+    "ffn_down_exps.weight",
+    "ffn_down_shexp.weight",
+    "ffn_gate_exps.weight",
+    "ffn_gate_inp.weight",
+    "ffn_gate_inp_shexp.weight",
+    "ffn_gate_shexp.weight",
+    "ffn_up_exps.weight",
+    "ffn_up_shexp.weight",
+    "hc_attn_down_inject.weight",
+    "hc_attn_norm.weight",
+    "hc_attn_up.weight",
+    "hc_ffn_down_inject.weight",
+    "hc_ffn_norm.weight",
+    "hc_ffn_up.weight",
+    "indexer.k_norm.weight",
+    "indexer.k_proj.weight",
+    "indexer.q_norm.weight",
+    "indexer.q_proj.weight",
+    "nextn.eh_proj.weight",
+    "nextn.enorm.weight",
+    "nextn.hc_head_down.weight",
+    "nextn.hc_head_norm.weight",
+    "nextn.hc_head_up.weight",
+    "nextn.hnorm.weight",
+    "ple_conv1d.weight",
+    "ple_key.weight",
+    "ple_norm_conv.weight",
+    "ple_norm_key.weight",
+    "ple_norm_query.weight",
+    "ple_value.weight",
+    "ssm_a",
+    "ssm_beta_alpha.weight",
+    "ssm_conv1d.weight",
+    "ssm_dt.bias",
+    "ssm_norm.weight",
+    "ssm_out.weight",
+)
+
+QWEN4_METADATA = (
+    ("general.architecture", 8, "qwen4exp"),
+    ("general.file_type", 4, 19),
+    ("qwen4exp.block_count", 4, 2),
+    ("qwen4exp.context_length", 4, 1024),
+    ("qwen4exp.expert_count", 4, 256),
+    ("qwen4exp.attention.head_count", 4, 2),
+    ("qwen4exp.attention.head_count_kv", 4, 1),
+    ("qwen4exp.attention.key_length", 4, 4),
+    ("qwen4exp.attention.value_length", 4, 4),
+)
+
+# Ordered so that core and expert runs interleave the way a real converter writes them,
+# which keeps per_layer_token_embd.weight alone in its own run.
+QWEN4_FIXTURE_TENSORS = (
+    ("token_embd.weight", 0),
+    ("blk.0.attn_q.weight", 1),
+    ("blk.0.ffn_gate_exps.weight", 2),
+    ("blk.0.ffn_up_exps.weight", 3),
+    ("blk.0.ssm_out.weight", 4),
+    ("blk.1.attn_q.weight", 5),
+    ("blk.1.ffn_gate_exps.weight", 6),
+    ("output.weight", 7),
+    ("blk.1.ffn_down_exps.weight", 8),
+    ("per_layer_token_embd.weight", 9),
+    ("blk.1.ssm_out.weight", 10),
+)
+
+
+def _qwen4_gguf(tmp_path, *, extra_metadata=()):
+    tensors = [
+        (name, [8, 4], 0, slot * 128, 128) for name, slot in QWEN4_FIXTURE_TENSORS
+    ]
+    return _write_gguf(
+        tmp_path, tensors, metadata_values=QWEN4_METADATA + tuple(extra_metadata)
+    )
+
+
+def test_declared_expert_range_routes_fused_qwen4exp_experts():
+    expected = ("expert", 7, tuple(range(256)))
+    assert _group_key("blk.7.ffn_gate_exps.weight", "qwen4exp", 256) == expected
+    assert _group_key("blk.7.ffn_up_exps.weight", "qwen4exp", 256) == expected
+    assert _group_key("blk.7.ffn_down_exps.weight", "qwen4exp", 256) == expected
+
+
+@pytest.mark.parametrize("expert_count", [None, 0, -3])
+def test_fused_experts_without_a_declared_count_stay_fail_closed(expert_count):
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _group_key("blk.7.ffn_gate_exps.weight", "qwen4exp", expert_count)
+
+
+def test_qwen4exp_routing_only_widens_the_declared_architecture():
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _group_key("blk.7.ffn_gate_exps.weight", "qwen35", 256)
+
+
+def test_every_measured_qwen4exp_block_tensor_is_inventoried():
+    for suffix in QWEN4_MEASURED_SUFFIXES:
+        kind = _group_key(f"blk.3.{suffix}", "qwen4exp", 256)[0]
+        expected = "expert" if suffix.endswith("_exps.weight") else "dense"
+        assert kind == expected, suffix
+    assert len(QWEN4_MEASURED_SUFFIXES) == 43
+
+
+def test_qwen4exp_expert_shards_declare_the_full_expert_range():
+    tensors = [
+        TensorInfo(name=name, offset=slot * 128, size=128, elements=32)
+        for name, slot in QWEN4_FIXTURE_TENSORS
+    ]
+    shards = _shard_runs(
+        "qwen4-35b-a3b-cpu",
+        "qwen4exp",
+        "model",
+        "sha256:" + "b" * 64,
+        tensors,
+        expert_count=256,
+    )
+    experts = [shard for shard in shards if shard.kind == "moe_expert"]
+    assert [len(shard.expert_ids) for shard in experts] == [256, 256, 256]
+    assert {shard.layer_start for shard in experts} == {0, 1}
+    assert all(shard.residency == "stream" and shard.evictable for shard in experts)
+
+
+def test_lazy_per_layer_embedding_is_not_pinned_as_resident(tmp_path):
+    manifest = build_manifest_from_gguf(
+        [_qwen4_gguf(tmp_path)], name="qwen4-35b-a3b-cpu", context_tokens=64
+    )["models"][0]
+    by_first = {shard["metadata"]["first_tensor"]: shard for shard in manifest["shards"]}
+    lazy = by_first["per_layer_token_embd.weight"]
+    assert lazy["residency"] == "stream"
+    assert lazy["evictable"] is True
+    for name in ("token_embd.weight", "output.weight"):
+        assert by_first[name]["residency"] == "resident"
+        assert by_first[name]["evictable"] is False
+
+
+def test_lazy_table_splits_a_pinned_core_run_at_its_boundary(tmp_path):
+    path = _write_gguf(
+        tmp_path,
+        [
+            ("token_embd.weight", [8, 4], 0, 0, 128),
+            ("per_layer_token_embd.weight", [8, 4], 0, 128, 128),
+            ("output.weight", [8, 4], 0, 256, 128),
+        ],
+        metadata_values=QWEN4_METADATA,
+    )
+    manifest = build_manifest_from_gguf(
+        [path], name="qwen4-35b-a3b-cpu", context_tokens=64
+    )["models"][0]
+    by_first = {shard["metadata"]["first_tensor"]: shard for shard in manifest["shards"]}
+    assert by_first["per_layer_token_embd.weight"]["residency"] == "stream"
+    assert by_first["per_layer_token_embd.weight"]["evictable"] is True
+    for name in ("token_embd.weight", "output.weight"):
+        assert by_first[name]["residency"] == "resident"
+        assert by_first[name]["evictable"] is False
+
+
+def test_direct_gguf_inventory_measures_the_local_file(tmp_path):
+    path = _qwen4_gguf(tmp_path)
+    manifest = build_manifest_from_gguf(
+        [path],
+        name="qwen4-35b-a3b-cpu",
+        context_tokens=64,
+        quantization="UD-IQ2_XXS",
+    )["models"][0]
+    assert manifest["architecture"] == "qwen4exp"
+    assert manifest["quantization"] == "UD-IQ2_XXS"
+    assert manifest["parameter_count"] == 32 * len(QWEN4_FIXTURE_TENSORS)
+    assert manifest["source_size_bytes"] == path.stat().st_size
+    assert manifest["source_uri"] == f"file://{path.as_posix()}"
+    assert manifest["metadata"]["source_path"] == str(path.resolve())
+    assert manifest["metadata"]["inference_layer_digests"] == [manifest["source_digest"]]
+    assert manifest["metadata"]["aggregate_inference_layer_size_bytes"] == path.stat().st_size
+    assert manifest["source_digest"] == "sha256:" + hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+    assert manifest["context_tokens"] == 64
+    assert manifest["kv_profile"]["bytes_per_token"] == 32
+    dense = {
+        shard["layer_start"]
+        for shard in manifest["shards"]
+        if shard["kind"] == "dense_layer" and shard["layer_start"] is not None
+    }
+    assert dense == {0, 1}
+
+
+def test_direct_gguf_inventory_refuses_an_unmerged_split(tmp_path):
+    path = _qwen4_gguf(tmp_path, extra_metadata=(("split.count", 4, 2), ("split.no", 4, 0)))
+    with pytest.raises(InventoryError, match="merge the split"):
+        build_manifest_from_gguf([path], name="qwen4-35b-a3b-cpu", context_tokens=64)
+
+
+def test_direct_gguf_inventory_without_expert_count_leaves_experts_rejected(tmp_path):
+    tensors = [
+        TensorInfo(name=name, offset=slot * 128, size=128, elements=32)
+        for name, slot in QWEN4_FIXTURE_TENSORS
+    ]
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _shard_runs("qwen4-35b-a3b-cpu", "qwen4exp", "model", "sha256:" + "b" * 64, tensors)
+
+
+def test_merging_an_inventory_entry_keeps_the_other_models(tmp_path):
+    existing = tmp_path / "shard_manifest.yaml"
+    existing.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "models": [{"name": "qwen38-27b-cpu"}, {"name": "llama31-8b-cpu"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    merged = _merge_models(existing, [{"name": "llama31-8b-cpu", "updated": True}])
+    assert [item["name"] for item in merged] == ["qwen38-27b-cpu", "llama31-8b-cpu"]
+    assert merged[1]["updated"] is True
+
+
+def test_merging_into_a_missing_file_only_keeps_the_new_models(tmp_path):
+    assert _merge_models(tmp_path / "absent.yaml", [{"name": "a"}]) == [{"name": "a"}]
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
