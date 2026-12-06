@@ -19,14 +19,20 @@ def test_default_settings_load_and_resolve_paths():
     assert settings.hardware.cpu_threads == 16
     assert settings.resident_model.model_name == "qwen38-27b-cpu"
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
     assert settings.resident_model.backend == "llama_cpp_sharded"
     assert settings.resident_model.fallback_backend is None
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert settings.resident_model.backend == "llama_cpp_sharded"
+    assert settings.resident_model.fallback_backend is None
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert settings.resident_model.context_tokens == 4096
     assert settings.resident_model.num_gpu == 0
     assert settings.backends.ollama.timeout_seconds == 300
     assert settings.backends.ollama.first_token_timeout_seconds == 900
+<<<<<<< HEAD
 <<<<<<< HEAD
     assert settings.deep_model.enabled is False
 =======
@@ -35,6 +41,12 @@ def test_default_settings_load_and_resolve_paths():
     assert settings.deep_model.enabled is False
     assert settings.deep_model.backend == "llama_cpp_sharded"
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert settings.backends.llama_cpp_sharded.shard_window_mib == 11264
+    assert settings.backends.llama_cpp_sharded.artifacts_root == Path("data/runtime_shards")
+    assert settings.deep_model.enabled is False
+    assert settings.deep_model.backend == "llama_cpp_sharded"
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert settings.deep_model.model_name == "qwen38-27b-cpu"
     assert settings.deep_model.quantization == "UD-Q2_K_XL"
     assert settings.deep_model.num_gpu == 0
@@ -64,7 +76,11 @@ def test_environment_override_changes_scalar():
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 def test_none_override_unsets_optional_fallback():
+=======
+def test_none_override_keeps_fallback_disabled():
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     settings = load_settings(
         ROOT / "config" / "settings.yaml",
         environ={"LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND": "none"},
@@ -79,13 +95,20 @@ def test_none_override_keeps_fallback_disabled():
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 @pytest.mark.parametrize("backend", ["ollama", "llama_cpp"])
 def test_whole_model_resident_backend_override_is_rejected(backend):
     with pytest.raises(ConfigError, match="resident_model.backend"):
         load_settings(
             ROOT / "config" / "settings.yaml",
+<<<<<<< HEAD
             environ={"QWENCPU__RESIDENT_MODEL__BACKEND": backend},
+=======
+            environ={"LITERESIDENT__RESIDENT_MODEL__BACKEND": backend},
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         )
 
 
@@ -93,7 +116,11 @@ def test_whole_model_fallback_override_is_rejected():
     with pytest.raises(ConfigError, match="resident_model.fallback_backend"):
         load_settings(
             ROOT / "config" / "settings.yaml",
+<<<<<<< HEAD
             environ={"QWENCPU__RESIDENT_MODEL__FALLBACK_BACKEND": "llama_cpp"},
+=======
+            environ={"LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND": "llama_cpp"},
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         )
 
 
@@ -101,11 +128,18 @@ def test_whole_model_deep_backend_override_is_rejected():
     with pytest.raises(ConfigError, match="deep_model.backend"):
         load_settings(
             ROOT / "config" / "settings.yaml",
+<<<<<<< HEAD
             environ={"QWENCPU__DEEP_MODEL__BACKEND": "ollama"},
         )
 
 
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+            environ={"LITERESIDENT__DEEP_MODEL__BACKEND": "ollama"},
+        )
+
+
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_missing_explicit_settings_file_fails():
     with pytest.raises(ConfigError, match="settings file not found"):
         load_settings(ROOT / "does-not-exist.yaml", environ={})

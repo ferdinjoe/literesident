@@ -6,9 +6,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+<<<<<<< HEAD
 from qwencpu.api import create_app
 from qwencpu.retrieval import KnowledgeStore
 from qwencpu.telemetry import TelemetryService, UsageLedger
+=======
+from literesident.api import create_app
+from literesident.retrieval import KnowledgeStore
+from literesident.telemetry import TelemetryService, UsageLedger
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 from tests.fakes import FakeResident
 
 
@@ -100,7 +106,11 @@ def test_chat_grounds_answers_on_an_attachment(kb_client):
     assert "LOCAL DOCUMENT EVIDENCE" in system_prompt
     assert "gita.txt" in system_prompt
     assert "[S1]" in system_prompt
+<<<<<<< HEAD
     sources = response.json()["qwencpu"]["sources"]
+=======
+    sources = response.json()["literesident"]["sources"]
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert sources[0]["marker"] == "[S1]"
     assert sources[0]["source_id"] == attachment["id"]
 
@@ -138,7 +148,11 @@ def test_streamed_chat_carries_citation_metadata(kb_client):
     ) as response:
         assert response.status_code == 200
         payload = events_of(list(response.iter_lines()))
+<<<<<<< HEAD
     final = [event for event in payload if event.get("qwencpu")][-1]["qwencpu"]
+=======
+    final = [event for event in payload if event.get("literesident")][-1]["literesident"]
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert final["sources"][0]["marker"] == "[S1]"
     assert final["sources"][0]["name"] == "sutra.txt"
 
@@ -235,7 +249,11 @@ def test_chat_grounds_answers_on_a_knowledge_base(kb_client):
     assert response.status_code == 200
     assert "week2.txt" in resident.generate_options["system_prompt"]
     assert "candlestick" in resident.generate_options["system_prompt"]
+<<<<<<< HEAD
     sources = response.json()["qwencpu"]["sources"]
+=======
+    sources = response.json()["literesident"]["sources"]
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert {item["name"] for item in sources} <= {"week1.txt", "week2.txt"}
     assert any(item["name"] == "week2.txt" for item in sources)
 
@@ -303,7 +321,11 @@ def test_link_source_is_stored_as_a_document(kb_client, monkeypatch):
     captured = {}
 
     async def fake_fetch(url, retrieval_settings):
+<<<<<<< HEAD
         from qwencpu.retrieval.documents import FetchedLink
+=======
+        from literesident.retrieval.documents import FetchedLink
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
         captured["max_url_bytes"] = retrieval_settings.max_url_bytes
         return FetchedLink(
@@ -313,7 +335,11 @@ def test_link_source_is_stored_as_a_document(kb_client, monkeypatch):
             filename="guide.html",
         )
 
+<<<<<<< HEAD
     monkeypatch.setattr("qwencpu.api.app.fetch_link", fake_fetch)
+=======
+    monkeypatch.setattr("literesident.api.app.fetch_link", fake_fetch)
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     response = test_client.post(
         f"/v1/knowledge/bases/{kb['id']}/links", json={"url": "https://example.com/guide"}
     )
@@ -333,7 +359,11 @@ def test_link_source_is_stored_as_a_document(kb_client, monkeypatch):
         },
     )
     assert chat.status_code == 200
+<<<<<<< HEAD
     assert chat.json()["qwencpu"]["sources"][0]["origin"] == "https://example.com/guide"
+=======
+    assert chat.json()["literesident"]["sources"][0]["origin"] == "https://example.com/guide"
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_private_link_source_is_refused(kb_client):
@@ -382,14 +412,23 @@ def test_chat_without_evidence_selection_is_unchanged(kb_client):
         "/v1/chat/completions",
         json={
             "messages": [
+<<<<<<< HEAD
                 {"role": "system", "content": "You are Qwen CPU."},
+=======
+                {"role": "system", "content": "You are LiteResident."},
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
                 {"role": "user", "content": "Hello"},
             ]
         },
     )
     assert response.status_code == 200
+<<<<<<< HEAD
     assert resident.generate_options["system_prompt"] == "You are Qwen CPU."
     assert response.json()["qwencpu"]["sources"] == []
+=======
+    assert resident.generate_options["system_prompt"] == "You are LiteResident."
+    assert response.json()["literesident"]["sources"] == []
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_startup_prunes_expired_attachments(settings, tmp_path):

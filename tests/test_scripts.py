@@ -1,11 +1,24 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+import argparse
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
 
 import pytest
+from fastapi.testclient import TestClient
 
+from literesident.api import create_app
 from literesident.main import build_parser
+from literesident.models.registry import ModelRegistry, ModelSpec
+from literesident.telemetry import TelemetryService
+from scripts import launch_chat
 from scripts.benchmark import main as benchmark_main
+from scripts.benchmark import resolve_cpu_threads
 from scripts.create_ollama_model import build_modelfile, main
+<<<<<<< HEAD
 =======
 import argparse
 from pathlib import Path
@@ -28,6 +41,12 @@ from tests.fakes import FakeResident
 ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = ROOT / "src" / "qwencpu" / "ui"
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+from tests.fakes import FakeResident
+
+ROOT = Path(__file__).resolve().parents[1]
+UI_DIR = ROOT / "src" / "literesident" / "ui"
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_cli_parser_supports_serve_chat_status_and_models():
@@ -102,7 +121,10 @@ def test_benchmark_rejects_invalid_thread_count():
         benchmark_main(["--threads", "0"])
     assert exc.value.code == 2
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def resolve(args_threads, model_name, cpu_threads, settings):
@@ -191,4 +213,7 @@ def test_shipped_page_only_loads_assets_the_app_actually_serves(settings, tmp_pa
         for path in paths:
             assert client.get(path).status_code == 200, path
         assert client.get("/connect-a-model.md").status_code == 200
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

@@ -8,7 +8,11 @@
     "messages": [
       {
         "role": "system",
+<<<<<<< HEAD
         "content": "You are Qwen CPU. Answer only from the supplied local context and cite retrieved evidence."
+=======
+        "content": "You are LiteResident. Answer only from the supplied local context and cite retrieved evidence."
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
       },
       {
         "role": "user",
@@ -44,7 +48,11 @@
     "sections": [
       {
         "name": "system_prompt",
+<<<<<<< HEAD
         "text": "You are Qwen CPU. Answer only from the supplied local context and cite retrieved evidence.",
+=======
+        "text": "You are LiteResident. Answer only from the supplied local context and cite retrieved evidence.",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         "token_count": 45,
         "source_ids": [],
         "role": "system"
@@ -96,7 +104,11 @@
         "role": "user"
       }
     ],
+<<<<<<< HEAD
     "system_prompt": "You are Qwen CPU. Answer only from the supplied local context and cite retrieved evidence.",
+=======
+    "system_prompt": "You are LiteResident. Answer only from the supplied local context and cite retrieved evidence.",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     "context": [
       {
         "role": "system",

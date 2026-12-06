@@ -1,6 +1,10 @@
 # Performance profiling and bounded context (phase one)
 
+<<<<<<< HEAD
 Qwen CPU runs the Qwen3.8-27B Q2_K artifact through native dense-layer
+=======
+LiteResident runs the Qwen3.8-27B Q2_K artifact through native dense-layer
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 sharding: one core GGUF plus 65 streamable dense-layer shards. Phase one measured
 why sustained decode was slow and corrected the dominant cause without changing
 model files, adding shards, downloading anything, or touching system settings.

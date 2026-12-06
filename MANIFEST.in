@@ -3,13 +3,18 @@ include .gitattributes
 include .gitignore
 include requirements.txt
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 recursive-include native *.patch
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+recursive-include native *.patch
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 recursive-include capability_packs .gitkeep
 recursive-include config *.yaml
 recursive-include data .gitkeep
 recursive-include docs *.md *.png
+<<<<<<< HEAD
 <<<<<<< HEAD
 recursive-include scripts *.py
 recursive-include src/literesident *.html
@@ -18,4 +23,9 @@ recursive-include examples/rolling_memory *.jsonl *.json
 recursive-include scripts *.py
 recursive-include src/qwencpu *.html *.jinja
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+recursive-include examples/rolling_memory *.jsonl *.json
+recursive-include scripts *.py
+recursive-include src/literesident *.html *.jinja
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 recursive-include tests *.py

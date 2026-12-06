@@ -12,19 +12,32 @@ import tempfile
 from importlib.resources import files
 from pathlib import Path
 
+<<<<<<< HEAD
 from qwencpu.config import load_settings
 from qwencpu.models.registry import ModelRegistry, normalize_model_name
 from qwencpu.models.sharded_llama_cpp import RuntimeShardFile, RuntimeShardManifest
 from qwencpu.models.sharding import ShardCatalog
+=======
+from literesident.config import load_settings
+from literesident.models.registry import ModelRegistry, normalize_model_name
+from literesident.models.sharded_llama_cpp import RuntimeShardFile, RuntimeShardManifest
+from literesident.models.sharding import ShardCatalog
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 PINNED_COMMIT = "115deee8ecfbbacb1ab8a6137b62aac1f2f0724d"
 TEXT_ONLY_TENSOR_PREFIXES = {
     "qwen35": ("v.", "mtp."),
     "gemma4": ("a.", "v.", "mm."),
 }
+<<<<<<< HEAD
 # No chat-template assets ship with Qwen CPU: Qwen GGUFs embed their own template, which
 # llama-server reads directly. The map stays so a future architecture can add one.
 CHAT_TEMPLATE_ASSETS: dict[str, str] = {}
+=======
+CHAT_TEMPLATE_ASSETS = {
+    "gemma4": "chat_templates/gemma4_e4b.jinja",
+}
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 class GenerationError(RuntimeError):
@@ -36,7 +49,11 @@ def _chat_template(architecture: str) -> tuple[str | None, bytes | None]:
     if asset is None:
         return None, None
     try:
+<<<<<<< HEAD
         payload = files("qwencpu").joinpath(asset).read_bytes()
+=======
+        payload = files("literesident").joinpath(asset).read_bytes()
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     except (FileNotFoundError, ModuleNotFoundError) as exc:
         raise GenerationError(f"packaged chat template is missing: {asset}") from exc
     return Path(asset).name, payload

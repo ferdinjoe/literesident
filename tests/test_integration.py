@@ -54,10 +54,15 @@ def test_live_resident_generation():
     assert result.text.strip()
     assert result.stats.model == "qwen38-27b-cpu"
 <<<<<<< HEAD
+<<<<<<< HEAD
     assert result.stats.backend == "ollama"
     assert result.stats.completion_tokens is not None
 =======
     assert result.stats.backend == "llama_cpp_sharded"
     assert result.stats.completion_tokens is not None and result.stats.completion_tokens > 0
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert result.stats.backend == "llama_cpp_sharded"
+    assert result.stats.completion_tokens is not None and result.stats.completion_tokens > 0
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert result.stats.total_latency_s > 0

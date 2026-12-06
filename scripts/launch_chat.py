@@ -4,9 +4,13 @@ import argparse
 import json
 import os
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 import re
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+import re
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 import socket
 import subprocess
 import sys
@@ -19,7 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 #: Only what the browser fetches by itself while painting the page. A missing download link is a
 #: dead button, not a blank UI, so anchors stay out of this set.
 LOADING_ASSET = re.compile(
@@ -68,7 +75,10 @@ def broken_assets(port: int) -> list[str]:
             broken.append(path)
     return broken
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 def probe(port: int) -> bool:
     try:
@@ -112,6 +122,26 @@ def main() -> int:
 
     if probe(args.port):
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+        missing = broken_assets(args.port)
+        if missing:
+            binary = "literesident.exe" if os.name == "nt" else "literesident"
+            keep = (
+                f"{ROOT / '.venv' / 'Scripts' / binary} serve --host 127.0.0.1 "
+                f"--port {args.port + 1}"
+            )
+            print(
+                f"Port {args.port} is held by a LiteResident started before this UI was built, so "
+                f"it cannot serve {', '.join(missing)}. The page would load with no layout and no "
+                "controls.\n"
+                "Stop that server (Ctrl+C in its window) and run this again. Restarting costs no "
+                "model loading time: startup adopts the native runtime already on this machine.\n"
+                f"Or keep it and open this build elsewhere: {keep}",
+                file=sys.stderr,
+            )
+            return 1
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         print(f"LiteResident is already running. Opening {url}", flush=True)
 =======
         missing = broken_assets(args.port)

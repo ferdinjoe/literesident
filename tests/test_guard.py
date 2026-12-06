@@ -6,7 +6,7 @@ import pytest
 
 <<<<<<< HEAD
 from literesident.config import BYTES_PER_GB
-from literesident.models import ModelMemoryGuard, RamBudgetError
+from literesident.models import BackendError, ModelMemoryGuard, RamBudgetError
 from literesident.models.registry import EstimateSource, ModelRegistry, ModelSpec
 =======
 from qwencpu.config import BYTES_PER_GB
@@ -90,6 +90,47 @@ def test_unknown_projection_fails_closed(settings, monkeypatch):
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+def test_loaded_model_inventory_failure_fails_closed(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=16 * BYTES_PER_GB),
+    )
+
+    class UnreadableInventoryBackend(FakeBackend):
+        async def loaded_models(self):
+            raise BackendError("inventory unavailable")
+
+    backend = UnreadableInventoryBackend("ollama")
+    guard = ModelMemoryGuard(settings, configured_registry(2.0))
+    with pytest.raises(RamBudgetError, match="another loaded model"):
+        asyncio.run(guard.ensure_allowed(backend, "test-model"))
+    assert backend.requests == []
+
+
+def test_backend_without_inventory_support_remains_usable(settings, monkeypatch):
+    settings.hardware.min_free_after_load_gb = 0
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(available=16 * BYTES_PER_GB),
+    )
+
+    class NoInventoryBackend(FakeBackend):
+        async def loaded_models(self):
+            return None
+
+    decision = asyncio.run(
+        ModelMemoryGuard(settings, configured_registry(2.0)).check(
+            NoInventoryBackend("llama_cpp"), "test-model"
+        )
+    )
+    assert decision.allowed
+    assert decision.other_loaded_ram_gb == 0
+
+
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_free_memory_reserve_is_enforced(settings, monkeypatch):
     settings.hardware.min_free_after_load_gb = 2
     monkeypatch.setattr(
@@ -324,18 +365,29 @@ def test_qwen38_refuses_to_stack_on_top_of_loaded_resident(settings, monkeypatch
     assert decision.total_projected_ram_gb == pytest.approx(15.3)
     assert "total projected RAM" in decision.reason
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 
 
 def test_exclusive_backend_reclaims_private_ram_before_model_switch(settings, monkeypatch):
     from qwencpu.models.base import LoadedModel
+=======
+
+
+def test_exclusive_backend_reclaims_private_ram_before_model_switch(settings, monkeypatch):
+    from literesident.models.base import LoadedModel
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     class ExclusiveBackend(FakeBackend):
         exclusive_model_residency = True
 
     settings.hardware.min_free_after_load_gb = 0
     monkeypatch.setattr(
+<<<<<<< HEAD
         "qwencpu.models.guard.psutil.virtual_memory",
+=======
+        "literesident.models.guard.psutil.virtual_memory",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         lambda: SimpleNamespace(available=10 * BYTES_PER_GB),
     )
     backend = ExclusiveBackend(
@@ -358,14 +410,22 @@ def test_exclusive_backend_reclaims_private_ram_before_model_switch(settings, mo
 
 
 def test_exclusive_backend_refuses_unknown_reclaimable_ram(settings, monkeypatch):
+<<<<<<< HEAD
     from qwencpu.models.base import LoadedModel
+=======
+    from literesident.models.base import LoadedModel
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     class ExclusiveBackend(FakeBackend):
         exclusive_model_residency = True
 
     settings.hardware.min_free_after_load_gb = 0
     monkeypatch.setattr(
+<<<<<<< HEAD
         "qwencpu.models.guard.psutil.virtual_memory",
+=======
+        "literesident.models.guard.psutil.virtual_memory",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         lambda: SimpleNamespace(available=30 * BYTES_PER_GB),
     )
     backend = ExclusiveBackend(
@@ -387,7 +447,11 @@ def test_exclusive_backend_refuses_unreadable_active_model_inventory(settings, m
 
     settings.hardware.min_free_after_load_gb = 0
     monkeypatch.setattr(
+<<<<<<< HEAD
         "qwencpu.models.guard.psutil.virtual_memory",
+=======
+        "literesident.models.guard.psutil.virtual_memory",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         lambda: SimpleNamespace(available=30 * BYTES_PER_GB),
     )
     decision = asyncio.run(
@@ -397,4 +461,7 @@ def test_exclusive_backend_refuses_unreadable_active_model_inventory(settings, m
     )
     assert not decision.allowed
     assert "cannot be established" in decision.reason
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

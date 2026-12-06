@@ -104,14 +104,20 @@ class FakeResident:
         self.loaded: list[LoadedModel] = []
         self.closed = False
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         self.provider_requests: list[str] = []
         self.provider_catalogue: list[str] = []
         self.invalidated_providers: list[str] = []
 
     def invalidate_provider(self, name: str) -> None:
         self.invalidated_providers.append(name)
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     async def health(self) -> ResidentHealth:
         return ResidentHealth(
@@ -126,6 +132,7 @@ class FakeResident:
     async def list_models(self) -> list[RemoteModel]:
         return [RemoteModel(name=self.configured_model, size_gb=1.0)]
 
+<<<<<<< HEAD
 <<<<<<< HEAD
     async def loaded_models(self) -> list[LoadedModel] | None:
         return self.loaded
@@ -142,6 +149,18 @@ class FakeResident:
         return {"runtime_attached": False, "active_model": None}
 
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    async def provider_models(self, provider: str) -> list[RemoteModel]:
+        self.provider_requests.append(provider)
+        return [RemoteModel(name=name) for name in self.provider_catalogue]
+
+    async def loaded_models(self) -> list[LoadedModel] | None:
+        return self.loaded
+
+    async def shard_status(self) -> dict[str, Any]:
+        return {"runtime_attached": False, "active_model": None}
+
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     async def preload(self, model_name: str | None = None) -> dict[str, Any]:
         selected = model_name or self.configured_model
         self.load_options = {"model": selected}

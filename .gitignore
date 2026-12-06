@@ -24,6 +24,12 @@ data/indexes/*
 !data/logs/.gitkeep
 !data/cache/.gitkeep
 !data/indexes/.gitkeep
+data/knowledge/*
+!data/knowledge/.gitkeep
+data/memory/*
+!data/memory/.gitkeep
+data/external_providers.json
+data/runtime_shards*/
 *.gguf
 *.safetensors
 *.onnx

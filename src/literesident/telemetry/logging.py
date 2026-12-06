@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -11,6 +12,21 @@ from pydantic import BaseModel, Field
 
 from literesident.config import Settings
 from literesident.models.base import GenerationStats
+
+#: A failure worth keeping is a sentence long. Anything past it is an echoed request body.
+_ERROR_LOG_LIMIT = 400
+
+#: Vendors echo request fields back in their 4xx bodies, and a backend failure can quote the
+#: prompt it choked on. ``log_prompts: false`` has to mean the ledger stays clean of both.
+_ECHOED_BODY = re.compile(r"\{.*?\}|\[.*?\]|<[^<>\n]{1,400}>", re.DOTALL)
+
+
+def redact_error(error: str | None, *, log_prompts: bool) -> str | None:
+    """Strip echoed request material from a failure message before it is persisted."""
+    if error is None or log_prompts:
+        return error
+    stripped = _ECHOED_BODY.sub("[omitted]", error)
+    return re.sub(r"\s+", " ", stripped).strip()[:_ERROR_LOG_LIMIT]
 
 
 class TelemetryRecord(BaseModel):
@@ -93,6 +109,7 @@ class TelemetryService:
         cache_hit: bool | None = None,
         routing: dict[str, Any] | None = None,
     ) -> TelemetryRecord:
+        error = redact_error(error, log_prompts=self._settings.telemetry.log_prompts)
         record = TelemetryRecord(
             request_id=request_id,
             event="generation",

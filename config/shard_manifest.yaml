@@ -1,6 +1,851 @@
 schema_version: 1
 models:
 - schema_version: 1
+  name: llama3.1:8b-instruct-q6
+  aliases: []
+  digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+  architecture: llama
+  parameter_count: 8030261312
+  quantization: Q6_K
+  context_tokens: 4096
+  source_size_bytes: 6596011424
+  source_uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+  source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+  provenance: measured
+  shards:
+  - id: llama3.1:8b-instruct-q6:model:core:core:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 430940416
+    offset_bytes: 7840928
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: null
+    layer_end: null
+    expert_ids: []
+    dependencies: []
+    residency: resident
+    evictable: false
+    task_tags:
+    - inference
+    tensor_count: 2
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 430940416
+      first_tensor: rope_freqs.weight
+      last_tensor: token_embd.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:0:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 438781344
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 0
+    layer_end: 0
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.0.attn_norm.weight
+      last_tensor: blk.0.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:1:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 617727392
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 1
+    layer_end: 1
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.1.attn_norm.weight
+      last_tensor: blk.1.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:2:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 796673440
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 2
+    layer_end: 2
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.2.attn_norm.weight
+      last_tensor: blk.2.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:3:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 975619488
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 3
+    layer_end: 3
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.3.attn_norm.weight
+      last_tensor: blk.3.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:4:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 1154565536
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 4
+    layer_end: 4
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.4.attn_norm.weight
+      last_tensor: blk.4.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:5:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 1333511584
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 5
+    layer_end: 5
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.5.attn_norm.weight
+      last_tensor: blk.5.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:6:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 1512457632
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 6
+    layer_end: 6
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.6.attn_norm.weight
+      last_tensor: blk.6.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:7:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 1691403680
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 7
+    layer_end: 7
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.7.attn_norm.weight
+      last_tensor: blk.7.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:8:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 1870349728
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 8
+    layer_end: 8
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.8.attn_norm.weight
+      last_tensor: blk.8.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:10:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2049295776
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 10
+    layer_end: 10
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.10.attn_norm.weight
+      last_tensor: blk.10.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:11:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2228241824
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 11
+    layer_end: 11
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.11.attn_norm.weight
+      last_tensor: blk.11.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:12:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2407187872
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 12
+    layer_end: 12
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.12.attn_norm.weight
+      last_tensor: blk.12.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:13:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2586133920
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 13
+    layer_end: 13
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.13.attn_norm.weight
+      last_tensor: blk.13.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:14:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2765079968
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 14
+    layer_end: 14
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.14.attn_norm.weight
+      last_tensor: blk.14.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:15:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 2944026016
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 15
+    layer_end: 15
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.15.attn_norm.weight
+      last_tensor: blk.15.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:16:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 3122972064
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 16
+    layer_end: 16
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.16.attn_norm.weight
+      last_tensor: blk.16.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:17:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 3301918112
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 17
+    layer_end: 17
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.17.attn_norm.weight
+      last_tensor: blk.17.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:18:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 3480864160
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 18
+    layer_end: 18
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.18.attn_norm.weight
+      last_tensor: blk.18.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:19:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 3659810208
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 19
+    layer_end: 19
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.19.attn_norm.weight
+      last_tensor: blk.19.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:20:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 82575360
+    offset_bytes: 3838756256
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 20
+    layer_end: 20
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 5
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 82575360
+      first_tensor: blk.20.ffn_gate.weight
+      last_tensor: blk.20.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:9:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 3921331616
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 9
+    layer_end: 9
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.9.attn_norm.weight
+      last_tensor: blk.9.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:20:1
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 96370688
+    offset_bytes: 4100277664
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 20
+    layer_end: 20
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 4
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 96370688
+      first_tensor: blk.20.attn_norm.weight
+      last_tensor: blk.20.ffn_norm.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:21:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 4196648352
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 21
+    layer_end: 21
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.21.attn_norm.weight
+      last_tensor: blk.21.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:22:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 4375594400
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 22
+    layer_end: 22
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.22.attn_norm.weight
+      last_tensor: blk.22.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:23:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 4554540448
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 23
+    layer_end: 23
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.23.attn_norm.weight
+      last_tensor: blk.23.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:24:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 4733486496
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 24
+    layer_end: 24
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.24.attn_norm.weight
+      last_tensor: blk.24.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:25:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 4912432544
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 25
+    layer_end: 25
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.25.attn_norm.weight
+      last_tensor: blk.25.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:26:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 5091378592
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 26
+    layer_end: 26
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.26.attn_norm.weight
+      last_tensor: blk.26.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:27:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 5270324640
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 27
+    layer_end: 27
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.27.attn_norm.weight
+      last_tensor: blk.27.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:28:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 5449270688
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 28
+    layer_end: 28
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.28.attn_norm.weight
+      last_tensor: blk.28.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:29:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 5628216736
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 29
+    layer_end: 29
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.29.attn_norm.weight
+      last_tensor: blk.29.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:30:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 178946048
+    offset_bytes: 5807162784
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 30
+    layer_end: 30
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 9
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 178946048
+      first_tensor: blk.30.attn_norm.weight
+      last_tensor: blk.30.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:31:0
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 130744320
+    offset_bytes: 5986108832
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 31
+    layer_end: 31
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 6
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 130744320
+      first_tensor: blk.31.ffn_gate.weight
+      last_tensor: blk.31.attn_v.weight
+  - id: llama3.1:8b-instruct-q6:model:core:core:1
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 430940160
+    offset_bytes: 6116853152
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: null
+    layer_end: null
+    expert_ids: []
+    dependencies: []
+    residency: resident
+    evictable: false
+    task_tags:
+    - inference
+    tensor_count: 1
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 430940160
+      first_tensor: output.weight
+      last_tensor: output.weight
+  - id: llama3.1:8b-instruct-q6:model:dense:31:1
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 48201728
+    offset_bytes: 6547793312
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: 31
+    layer_end: 31
+    expert_ids: []
+    dependencies: []
+    residency: stream
+    evictable: true
+    task_tags:
+    - inference
+    tensor_count: 3
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 48201728
+      first_tensor: blk.31.attn_norm.weight
+      last_tensor: blk.31.ffn_norm.weight
+  - id: llama3.1:8b-instruct-q6:model:core:core:2
+    model: llama3.1:8b-instruct-q6
+    kind: dense_layer
+    uri: blob://sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    size_bytes: 16384
+    offset_bytes: 6595995040
+    source_digest: sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    layer_start: null
+    layer_end: null
+    expert_ids: []
+    dependencies: []
+    residency: resident
+    evictable: false
+    task_tags:
+    - inference
+    tensor_count: 1
+    provenance: measured
+    metadata:
+      source_layer: model
+      tensor_bytes: 16384
+      first_tensor: output_norm.weight
+      last_tensor: output_norm.weight
+  kv_profile:
+    model: llama3.1:8b-instruct-q6
+    context_tokens: 4096
+    bytes_per_token: 131072
+    fixed_bytes: 0
+    max_concurrency: 1
+    source: configured_upper_bound
+  metadata:
+    installed_names:
+    - llama3.1:8b-instruct-q6
+    native_context_tokens: 131072
+    inference_layer_digests:
+    - sha256:33981adf6bae52c503fb5c24f72539010632f7ed290a56c1315a8cd50adca587
+    inference_layer_size_bytes:
+    - 6596011424
+    source_blob_size_bytes: 6596011424
+    aggregate_inference_layer_size_bytes: 6596011424
+    inventory_entry_count: 1
+- schema_version: 1
   name: qwen38-27b-cpu:latest
   aliases:
   - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL
@@ -12871,7 +13716,10 @@ models:
     aggregate_inference_layer_size_bytes: 8988110688
     inventory_entry_count: 1
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 - schema_version: 1
   name: qwen4-35b-a3b-cpu
   aliases: []
@@ -40312,4 +41160,7 @@ models:
     source_blob_size_bytes: 23396782240
     source_path: D:\AI\models\gguf\qwen4-35b-a3b\Qwen4-35B-A3B-UD-IQ2_XXS.gguf
     inventory_entry_count: 1
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

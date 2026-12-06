@@ -419,12 +419,17 @@ def test_benchmark_covers_five_strategies_and_all_inventory_names():
     report = asyncio.run(run(args))
 
 <<<<<<< HEAD
+<<<<<<< HEAD
     assert report["inventory"]["installed_name_count"] == 14
     assert report["inventory"]["manifest_count"] == 13
 =======
     assert report["inventory"]["installed_name_count"] == 8
     assert report["inventory"]["manifest_count"] == 7
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert report["inventory"]["installed_name_count"] == 16
+    assert report["inventory"]["manifest_count"] == 15
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert report["live_small_trace"] is None
     model = report["models"][0]
     assert tuple(model["strategies"]) == STRATEGIES

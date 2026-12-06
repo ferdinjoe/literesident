@@ -23,14 +23,23 @@ from literesident.models.base import (
     BackendError,
     BackendHTTPError,
     BackendStatus,
+    BackendUnavailableError,
     FinishReason,
     GenerationRequest,
     LoadedModel,
+    ProviderHTTPError,
     RemoteModel,
     StreamEvent,
     measure_stream,
 )
-from literesident.models.http_utils import client_timeout, describe_http_failure, open_client
+from literesident.models.http_utils import (
+    bounded_get,
+    client_timeout,
+    describe_http_failure,
+    describe_provider_failure,
+    open_client,
+    read_error_excerpt,
+)
 
 
 def _optional_int(value: Any) -> int | None:
@@ -38,7 +47,10 @@ def _optional_int(value: Any) -> int | None:
 
 
 def _chat_payload(
-    request: GenerationRequest, endpoint: OpenAiCompatEndpointSettings
+    request: GenerationRequest,
+    endpoint: OpenAiCompatEndpointSettings,
+    *,
+    include_top_k: bool = True,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": request.model,
@@ -50,7 +62,9 @@ def _chat_payload(
     optional: dict[str, Any] = {
         "temperature": request.temperature,
         "top_p": request.top_p,
+        "top_k": request.top_k if include_top_k else None,
         "stop": list(request.stop) or None,
+        "seed": request.seed,
     }
     body.update({key: value for key, value in optional.items() if value is not None})
     body.update(endpoint.request_extra)
@@ -68,6 +82,7 @@ class _SseStreamParser:
         self.prompt_tokens: int | None = None
         self.completion_tokens: int | None = None
         self.backend_tokens_per_second: float | None = None
+        self.prompt_tokens_per_second: float | None = None
         self.finish_reason: FinishReason | None = None
         self.done_emitted = False
         self._usage_seen = False
@@ -121,6 +136,9 @@ class _SseStreamParser:
             predicted = timings.get("predicted_per_second")
             if isinstance(predicted, (int, float)) and predicted > 0:
                 self.backend_tokens_per_second = float(predicted)
+            prompt = timings.get("prompt_per_second")
+            if isinstance(prompt, (int, float)) and prompt > 0:
+                self.prompt_tokens_per_second = float(prompt)
 
     def _completion_event(self, text: str = "") -> StreamEvent | None:
         if self.finish_reason is None or self.done_emitted:
@@ -130,7 +148,15 @@ class _SseStreamParser:
 
 
 class OpenAiCompatBackend:
-    """`name` defaults to the settings key so logs match the configuration."""
+    """`name` defaults to the settings key so logs match the configuration.
+
+    A cloud provider uses the same adapter with ``api_key`` and ``runs_remotely=True``: the
+    OpenAI wire format is what most vendors publish. Remote mode changes only the local
+    behaviour - the key goes in a header, readiness is key presence rather than a network
+    probe, and error statuses are explained in terms of the key or the quota.
+    """
+
+    runs_remotely = False
 
     def __init__(
         self,
@@ -138,16 +164,66 @@ class OpenAiCompatBackend:
         *,
         name: str = "llama_cpp",
         transport: httpx.AsyncBaseTransport | None = None,
+        api_key: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+        runs_remotely: bool = False,
+        include_top_k: bool | None = None,
+        display_name: str | None = None,
+        api_key_env: str | None = None,
     ) -> None:
         self.name = name
         self._endpoint = endpoint
         self._transport = transport
+        self._api_key = api_key or None
+        self._extra_headers = dict(extra_headers or {})
+        self.runs_remotely = runs_remotely
+        # A provider endpoint states which optional parameters it accepts.
+        self._include_top_k = (
+            getattr(endpoint, "supports_top_k", True) if include_top_k is None else include_top_k
+        )
+        self._display_name = display_name or getattr(endpoint, "display_name", None) or name
+        self._api_key_env = (
+            api_key_env or getattr(endpoint, "api_key_env", None) or "the provider API key"
+        )
 
     @property
     def base_url(self) -> str:
         return self._endpoint.base_url
 
+    @property
+    def api_key_configured(self) -> bool:
+        return bool(self._api_key)
+
+    def _headers(self) -> dict[str, str]:
+        headers = dict(self._extra_headers)
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
+
+    def _require_key(self) -> None:
+        if not self._api_key:
+            raise BackendUnavailableError(
+                f"{self._display_name} needs an API key: set {self._api_key_env} in .env, or "
+                "pick a local model"
+            )
+
+    def _http_error(self, status_code: int, detail: str) -> BackendHTTPError:
+        if not self.runs_remotely:
+            return BackendHTTPError(status_code, detail)
+        return ProviderHTTPError(
+            status_code,
+            detail,
+            advice=describe_provider_failure(
+                status_code,
+                display_name=self._display_name,
+                api_key_env=self._api_key_env,
+                detail=detail,
+            ),
+        )
+
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
+        if self.runs_remotely:
+            self._require_key()
         parsed = _SseStreamParser(self._endpoint.base_url)
         started = time.perf_counter()
         first_token_at: float | None = None
@@ -157,13 +233,16 @@ class OpenAiCompatBackend:
                 self._endpoint,
                 read_timeout=read_timeout,
                 transport=self._transport,
+                headers=self._headers(),
             ) as client:
                 async with client.stream(
-                    "POST", "/chat/completions", json=_chat_payload(request, self._endpoint)
+                    "POST",
+                    "/chat/completions",
+                    json=_chat_payload(request, self._endpoint, include_top_k=self._include_top_k),
                 ) as response:
                     if response.status_code >= 400:
-                        body = (await response.aread()).decode("utf-8", errors="replace")
-                        raise BackendHTTPError(response.status_code, body.strip()[:400])
+                        body = await read_error_excerpt(response)
+                        raise self._http_error(response.status_code, body.strip()[:400])
                     async for line in response.aiter_lines():
                         event = parsed.feed(line)
                         if event is None:
@@ -180,6 +259,7 @@ class OpenAiCompatBackend:
                                 completion_tokens=parsed.completion_tokens,
                                 fallback_completion_tokens=parsed.chunks,
                                 backend_tokens_per_second=parsed.backend_tokens_per_second,
+                                prompt_tokens_per_second=parsed.prompt_tokens_per_second,
                                 started=started,
                                 first_token_at=first_token_at,
                             )
@@ -200,6 +280,7 @@ class OpenAiCompatBackend:
                 completion_tokens=parsed.completion_tokens,
                 fallback_completion_tokens=parsed.chunks,
                 backend_tokens_per_second=parsed.backend_tokens_per_second,
+                prompt_tokens_per_second=parsed.prompt_tokens_per_second,
                 started=started,
                 first_token_at=first_token_at,
             )
@@ -210,6 +291,14 @@ class OpenAiCompatBackend:
             )
 
     async def ping(self) -> BackendStatus:
+        if self.runs_remotely:
+            # Readiness is the key, not a network round trip: health() runs on every UI poll.
+            if not self._api_key:
+                return BackendStatus(
+                    reachable=False,
+                    error=f"{self._display_name} has no API key; set {self._api_key_env} in .env",
+                )
+            return BackendStatus(reachable=True, version="api key configured")
         try:
             response = await self._get("/models")
         except BackendError as exc:
@@ -221,9 +310,11 @@ class OpenAiCompatBackend:
         return BackendStatus(reachable=True)
 
     async def list_models(self) -> list[RemoteModel]:
+        if self.runs_remotely:
+            self._require_key()
         response = await self._get("/models")
         if response.status_code != 200:
-            raise BackendHTTPError(response.status_code, response.text)
+            raise self._http_error(response.status_code, response.text)
         models: list[RemoteModel] = []
         for item in response.json().get("data", []):
             models.append(RemoteModel(name=str(item.get("id") or "")))
@@ -241,8 +332,10 @@ class OpenAiCompatBackend:
 
     async def _get(self, path: str) -> httpx.Response:
         try:
-            async with open_client(self._endpoint, transport=self._transport) as client:
-                return await client.get(path)
+            async with open_client(
+                self._endpoint, transport=self._transport, headers=self._headers()
+            ) as client:
+                return await bounded_get(client, path)
         except httpx.HTTPError as exc:
             raise describe_http_failure(
                 exc,

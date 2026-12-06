@@ -5,11 +5,13 @@ from fastapi.testclient import TestClient
 
 <<<<<<< HEAD
 from literesident.api import create_app
+from literesident.api.schemas import token_usage
 from literesident.models import BackendUnavailableError, RamBudgetError
-from literesident.models.base import LoadedModel, RemoteModel
+from literesident.models.base import GenerationStats, LoadedModel, RemoteModel
 from literesident.models.context import ContextOverflowError
 from literesident.models.guard import RamDecision
 from literesident.models.registry import EstimateSource
+<<<<<<< HEAD
 from literesident.telemetry import TelemetryService
 =======
 from qwencpu.api import create_app
@@ -21,6 +23,9 @@ from qwencpu.models.guard import RamDecision
 from qwencpu.models.registry import EstimateSource
 from qwencpu.telemetry import TelemetryService, UsageLedger
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+from literesident.telemetry import TelemetryService, UsageLedger
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 from tests.fakes import FakeResident
 
 
@@ -30,9 +35,13 @@ def client(settings, tmp_path):
     settings.paths.indexes_dir = tmp_path / "indexes"
     settings.paths.cache_dir = tmp_path / "cache"
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
     settings.paths.knowledge_dir = tmp_path / "knowledge"
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    settings.paths.knowledge_dir = tmp_path / "knowledge"
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     settings.telemetry.log_prompts = False
     resident = FakeResident()
     telemetry = TelemetryService(settings)
@@ -59,8 +68,11 @@ def test_root_serves_local_chat_ui(client):
     assert response.headers["content-type"].startswith("text/html")
 <<<<<<< HEAD
     assert "LiteResident" in response.text
+<<<<<<< HEAD
 =======
     assert "Qwen CPU" in response.text
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert 'id="openUsage"' in response.text
     assert "Start Ollama" not in response.text
     # The script and stylesheet are separate files so the page can demand script-src 'self'.
@@ -104,7 +116,11 @@ def test_connect_guide_is_served_as_markdown(client):
         "## 7. A protocol nobody has written yet",
         "build_backend(",
         "InferenceBackend",
+<<<<<<< HEAD
         "QWENCPU__PROVIDERS__AZURE_OPENAI__BASE_URL",
+=======
+        "LITERESIDENT__PROVIDERS__AZURE_OPENAI__BASE_URL",
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     ):
         assert marker in body, marker
     assert "<script" not in body
@@ -114,7 +130,10 @@ def test_connect_guide_route_stays_out_of_the_openapi_schema(client):
     test_client, _, _ = client
     schema = test_client.get("/openapi.json").json()
     assert "/connect-a-model.md" not in schema["paths"]
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_ui_bootstrap_reports_qwen38_install_state(client):
@@ -125,9 +144,13 @@ def test_ui_bootstrap_reports_qwen38_install_state(client):
     assert body["configured_model"] == "test-model"
     assert body["deep_model"]["model_name"] == "qwen38-27b-cpu"
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
     assert body["shards"] == {"runtime_attached": False, "active_model": None}
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert body["shards"] == {"runtime_attached": False, "active_model": None}
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     qwen38 = next(model for model in body["models"] if model["id"] == "qwen38-27b-cpu")
     assert qwen38["label"] == "Qwen3.8 27B CPU"
     assert qwen38["installed"] is False
@@ -156,7 +179,10 @@ def test_ui_bootstrap_matches_implicit_latest_alias(client, monkeypatch):
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_ui_bootstrap_reports_observed_native_shard_status(client, monkeypatch):
     test_client, resident, _ = client
     status = {
@@ -219,7 +245,10 @@ def test_ui_bootstrap_reports_additional_installed_coding_model(client, monkeypa
     assert coder["quantization"] == "Q4_K_M"
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_load_endpoint_uses_resident_cpu_profile(client):
     test_client, resident, _ = client
     response = test_client.post("/v1/models/load", json={"model": "qwen38-27b-cpu"})
@@ -243,7 +272,10 @@ def test_load_endpoint_rejects_unregistered_model(client):
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 # --------------------------------------------------------------------------------------
 # Cloud providers: selecting a model the vendor serves
 # --------------------------------------------------------------------------------------
@@ -308,7 +340,10 @@ def test_provider_models_rejects_a_name_that_is_not_a_provider(client):
     assert test_client.get("/v1/providers/nope/models").status_code == 404
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_models_endpoint_is_openai_shaped(client):
     test_client, _, _ = client
     response = test_client.get("/v1/models")
@@ -317,6 +352,7 @@ def test_models_endpoint_is_openai_shaped(client):
     assert response.json()["data"][0]["id"] == "test-model"
 
 
+<<<<<<< HEAD
 <<<<<<< HEAD
 =======
 def test_models_endpoint_hides_local_models_outside_the_qwen_registry(client, monkeypatch):
@@ -331,6 +367,8 @@ def test_models_endpoint_hides_local_models_outside_the_qwen_registry(client, mo
     assert [entry["id"] for entry in response.json()["data"]] == ["test-model"]
 
 
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_usage_endpoint_lists_models_and_zero_totals(client):
     test_client, _, _ = client
     response = test_client.get("/v1/usage")
@@ -394,7 +432,10 @@ def test_usage_endpoint_survives_unwritable_ledger(client, tmp_path):
     assert usage.json()["periods"]["all"]["usage"]["requests"] == 0
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_non_streaming_chat_completion(client):
     test_client, resident, telemetry = client
     response = test_client.post(
@@ -415,6 +456,16 @@ def test_non_streaming_chat_completion(client):
     assert body["choices"][0]["message"]["content"] == "Hello from fake"
     assert body["usage"]["total_tokens"] == 10
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+    assert body["literesident"]["tokens"] == {
+        "input_tokens": 7,
+        "output_tokens": 3,
+        "total_tokens": 10,
+        "input_source": "backend",
+        "output_source": "backend",
+    }
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert body["literesident"]["cache_hit"] is False
 =======
     assert body["qwencpu"]["tokens"] == {
@@ -455,10 +506,21 @@ def test_streaming_chat_completion_ends_with_done(client):
     assert payloads[-1]["choices"][0]["finish_reason"] == "stop"
     assert payloads[-1]["usage"]["completion_tokens"] == 2
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+    assert payloads[-1]["literesident"]["tokens"] == {
+        "input_tokens": 7,
+        "output_tokens": 2,
+        "total_tokens": 9,
+        "input_source": "backend",
+        "output_source": "backend",
+    }
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert payloads[-1]["literesident"]["stats"]["backend"] == "fake"
     assert telemetry.last_record.stats is not None
 
 
+<<<<<<< HEAD
 =======
     assert payloads[-1]["qwencpu"]["tokens"] == {
         "input_tokens": 7,
@@ -471,6 +533,8 @@ def test_streaming_chat_completion_ends_with_done(client):
     assert telemetry.last_record.stats is not None
 
 
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_token_usage_marks_estimated_counts():
     flag = token_usage(
         GenerationStats(
@@ -505,7 +569,10 @@ def test_token_usage_marks_backend_counts():
     assert flag.output_source == "backend"
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_unconfigured_model_is_rejected(client):
     test_client, _, _ = client
     response = test_client.post(
@@ -601,7 +668,10 @@ def test_status_includes_last_request(client):
     assert response.status_code == 200
     assert response.json()["last_request"]["event"] == "generation"
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_lifespan_restores_a_native_runtime_left_by_a_previous_process(settings, tmp_path):
@@ -623,4 +693,7 @@ def test_lifespan_restores_a_native_runtime_left_by_a_previous_process(settings,
         pass
 
     assert calls == [True]
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

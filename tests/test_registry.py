@@ -64,6 +64,7 @@ def test_registry_rejects_unknown_estimate_source(tmp_path: Path):
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 @pytest.mark.parametrize("backend", ["ollama", "llama_cpp"])
 def test_registry_allows_an_explicit_whole_model_profile(tmp_path: Path, backend: str):
@@ -84,6 +85,19 @@ def test_registry_rejects_an_unknown_backend(tmp_path: Path):
 
 
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+@pytest.mark.parametrize("backend", ["ollama", "llama_cpp"])
+def test_registry_rejects_whole_model_backends(tmp_path: Path, backend: str):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        f"models:\n  tiny:\n    backend: {backend}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RegistryError, match="must use backend 'llama_cpp_sharded'"):
+        ModelRegistry.load(path)
+
+
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_qwen38_profile_uses_verified_artifact_and_measured_projection():
     path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
     spec = ModelRegistry.load(path).get("qwen38-27b-cpu")
@@ -97,11 +111,23 @@ def test_qwen38_profile_uses_verified_artifact_and_measured_projection():
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 def test_registry_exposes_only_the_qwen_profiles():
     path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
     registry = ModelRegistry.load(path)
     expected = {
+=======
+def test_registry_exposes_audited_text_and_tool_profiles():
+    path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(path)
+    expected = {
+        "gemma4:e4b": 13.0,
+        "llama3.1:8b-instruct-q6": 6.5,
+        "mashriram/sarvam-1:latest": 3.0,
+        "mistral:7b": 6.0,
+        "phi4-mini:latest": 4.0,
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         "qwen2.5-coder:14b": 12.0,
         "qwen2.5-coder:7b": 6.0,
         "qwen2.5:14b": 12.0,
@@ -120,7 +146,11 @@ def test_registry_exposes_only_the_qwen_profiles():
         assert spec.context_tokens == expected_context
         assert spec.estimated_ram_gb == ram_gb
         assert spec.thinking is False
+<<<<<<< HEAD
     measured = {"qwen3.5:4b", "qwen38-27b-cpu", "qwen4-35b-a3b-cpu"}
+=======
+    measured = {"qwen3.5:4b", "qwen38-27b-cpu", "llama3.1:8b-instruct-q6", "qwen4-35b-a3b-cpu"}
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     for name in measured:
         assert registry.get(name).estimate_source == EstimateSource.MEASURED
     for name in set(expected) - measured:
@@ -162,7 +192,10 @@ def test_registry_rejects_a_non_positive_cpu_threads_override(tmp_path: Path):
         ModelRegistry.load(payload)
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_empty_registry_is_safe_for_optional_components():
     registry = ModelRegistry.empty()
     assert registry.names() == []

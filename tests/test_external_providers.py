@@ -11,9 +11,15 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+<<<<<<< HEAD
 from qwencpu.api import create_app
 from qwencpu.config import BUILTIN_PROVIDER_NAMES, load_settings
 from qwencpu.models.external_providers import connect, disconnect, env_var_for, safe_model_ids
+=======
+from literesident.api import create_app
+from literesident.config import BUILTIN_PROVIDER_NAMES, load_settings
+from literesident.models.external_providers import connect, disconnect, env_var_for, safe_model_ids
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 from tests.conftest import ROOT
 from tests.fakes import FakeResident
 

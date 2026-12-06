@@ -1,20 +1,34 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 import hashlib
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+import hashlib
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 import struct
 from pathlib import Path
 
 import pytest
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+import yaml
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 from literesident.models.sharding import ShardCatalog
 from scripts.inventory_shards import (
     InventoryError,
+    TensorInfo,
     _blob_path,
     _group_key,
     _kv_profile,
+    _manifest_index,
+    _manifest_name,
+    _merge_models,
+    _shard_runs,
     _tensor_size,
+<<<<<<< HEAD
 =======
 import yaml
 
@@ -32,6 +46,9 @@ from scripts.inventory_shards import (
     _tensor_size,
     build_manifest_from_gguf,
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    build_manifest_from_gguf,
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     read_gguf_tensors,
 )
 
@@ -44,10 +61,14 @@ def _gguf_string(value: str) -> bytes:
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 def _write_gguf(tmp_path, tensors, *, alignment=None) -> Path:
 =======
 def _write_gguf(tmp_path, tensors, *, alignment=None, metadata_values=()) -> Path:
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+def _write_gguf(tmp_path, tensors, *, alignment=None, metadata_values=()) -> Path:
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     metadata = b""
     metadata_count = 0
     if alignment is not None:
@@ -57,12 +78,18 @@ def _write_gguf(tmp_path, tensors, *, alignment=None, metadata_values=()) -> Pat
         )
         metadata_count = 1
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     for key, value_type, value in metadata_values:
         encoded = _gguf_string(value) if value_type == 8 else struct.pack("<I", value)
         metadata += _gguf_string(key) + struct.pack("<I", value_type) + encoded
         metadata_count += 1
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     records = b""
     for name, dimensions, tensor_type, offset, _payload_size in tensors:
         records += _gguf_string(name)
@@ -119,7 +146,10 @@ def test_unrecognized_block_tensor_requires_an_explicit_manifest():
 
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_manifest_index_reads_legacy_and_v2_layouts_with_v2_precedence(tmp_path):
     def write(base: Path, relative: str) -> Path:
         path = base / relative
@@ -143,7 +173,10 @@ def test_manifest_index_reads_legacy_and_v2_layouts_with_v2_precedence(tmp_path)
     assert index["new-model:8b"] != duplicate
 
 
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
     catalog = ShardCatalog.load(ROOT / "config" / "shard_manifest.yaml")
     installed_names = sorted(
@@ -151,6 +184,7 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for name in manifest.metadata["installed_names"]
     )
+<<<<<<< HEAD
 <<<<<<< HEAD
     assert len(catalog.manifests) == 13
     assert len(installed_names) == 14
@@ -160,6 +194,11 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
     assert len(installed_names) == 8
     assert len(set(installed_names)) == 8
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+    assert len(catalog.manifests) == 15
+    assert len(installed_names) == 16
+    assert len(set(installed_names)) == 16
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert catalog.get("qwen38-27b-cpu").digest == catalog.get(
         "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"
     ).digest
@@ -169,7 +208,10 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for shard in manifest.shards
     )
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_generated_inventory_routes_qwen4_fused_experts_without_guessed_bytes():
@@ -196,7 +238,10 @@ def test_generated_inventory_routes_qwen4_fused_experts_without_guessed_bytes():
 
 def test_generated_inventory_bounds_every_shard_inside_its_source_blob():
     catalog = ShardCatalog.load(ROOT / "config" / "shard_manifest.yaml")
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     for manifest in catalog.manifests:
         sizes = manifest.metadata["inference_layer_size_bytes"]
         digests = manifest.metadata["inference_layer_digests"]
@@ -344,7 +389,10 @@ def test_incomplete_per_layer_kv_heads_are_rejected():
     with pytest.raises(InventoryError, match="per-layer KV head geometry"):
         _kv_profile("qwen35:1b", info, 8)
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 QWEN4_MEASURED_SUFFIXES = (
@@ -572,4 +620,7 @@ def test_merging_an_inventory_entry_keeps_the_other_models(tmp_path):
 
 def test_merging_into_a_missing_file_only_keeps_the_new_models(tmp_path):
     assert _merge_models(tmp_path / "absent.yaml", [{"name": "a"}]) == [{"name": "a"}]
+<<<<<<< HEAD
 >>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
+=======
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

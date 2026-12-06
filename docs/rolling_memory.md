@@ -2,7 +2,11 @@
 
 ## Status and safety boundary
 
+<<<<<<< HEAD
 `src/qwencpu/memory/rolling_memory.py` implements persistent external memory for long conversations and segmented long-output generation. It is a library module at this milestone; the FastAPI routes and browser metrics described in the larger design are **not wired into the service yet**.
+=======
+`src/literesident/memory/rolling_memory.py` implements persistent external memory for long conversations and segmented long-output generation. It is a library module at this milestone; the FastAPI routes and browser metrics described in the larger design are **not wired into the service yet**.
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 The central invariant is:
 
@@ -34,10 +38,17 @@ The defaults are in `config/settings.yaml`:
 
 The output reserve is 29.3% of the default context. Validation rejects a reserve below 25% of the rolling context, a reserve at or above the full context, and a rolling context larger than `resident_model.context_tokens`.
 
+<<<<<<< HEAD
 Environment overrides use the existing Qwen CPU convention, for example:
 
 ```powershell
 $env:QWENCPU__ROLLING_MEMORY__DIGEST_TOKEN_LIMIT="300"
+=======
+Environment overrides use the existing LiteResident convention, for example:
+
+```powershell
+$env:LITERESIDENT__ROLLING_MEMORY__DIGEST_TOKEN_LIMIT="300"
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 ```
 
 ## Why JSONL
@@ -163,8 +174,13 @@ Inject the same guarded local `ResidentModel` used by the application. The contr
 ```python
 import asyncio
 
+<<<<<<< HEAD
 from qwencpu.config import load_settings
 from qwencpu.memory import ExtractiveCompactor, LongGenerationController
+=======
+from literesident.config import load_settings
+from literesident.memory import ExtractiveCompactor, LongGenerationController
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def make_controller(resident, settings):
@@ -205,7 +221,11 @@ Focused offline tests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q tests\test_rolling_memory.py
+<<<<<<< HEAD
 .\.venv\Scripts\python.exe -m ruff check src\qwencpu\memory scripts\benchmark_rolling_memory.py tests\test_rolling_memory.py
+=======
+.\.venv\Scripts\python.exe -m ruff check src\literesident\memory scripts\benchmark_rolling_memory.py tests\test_rolling_memory.py
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 ```
 
 Full offline verification:

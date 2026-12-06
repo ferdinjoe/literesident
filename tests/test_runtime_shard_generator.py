@@ -163,7 +163,13 @@ def test_runtime_generator_excludes_unsupported_qwen35_vision_tensors(
     assert manifest["excluded_tensor_prefixes"] == ["v.", "mtp."]
 
 
+<<<<<<< HEAD
 def test_runtime_generator_excludes_non_text_modality_tensors(tmp_path, monkeypatch):
+=======
+def test_runtime_generator_excludes_unsupported_gemma4_modality_tensors(
+    tmp_path, monkeypatch
+):
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     digest = "a" * 64
     source = tmp_path / "ollama" / "blobs" / f"sha256-{digest}"
     args = arguments(tmp_path, source, architecture="gemma4")
@@ -191,6 +197,7 @@ def test_runtime_generator_excludes_non_text_modality_tensors(tmp_path, monkeypa
     ]
     manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["excluded_tensor_prefixes"] == ["a.", "v.", "mm."]
+<<<<<<< HEAD
     # Qwen CPU ships no chat-template assets; Qwen GGUFs carry their own template.
     assert manifest["chat_template_file"] is None
     assert manifest["chat_template_sha256"] is None
@@ -198,6 +205,14 @@ def test_runtime_generator_excludes_non_text_modality_tensors(tmp_path, monkeypa
     # A stale or corrupted artifact must be refused, not silently reused.
     stream_path = target / manifest["files"][-1]["path"]
     stream_path.write_bytes(stream_path.read_bytes() + b"\0")
+=======
+    template_name, template = generator._chat_template("gemma4")
+    assert manifest["chat_template_file"] == template_name
+    assert manifest["chat_template_sha256"] == hashlib.sha256(template).hexdigest()
+    assert (target / template_name).read_bytes() == template
+
+    (target / template_name).write_bytes(template + b"\n")
+>>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     with pytest.raises(generator.GenerationError, match="artifact target already exists"):
         generator._generate_one("test-model:latest", **args)
 
