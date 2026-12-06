@@ -1,10 +1,23 @@
+import argparse
 from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
 
 import pytest
+from fastapi.testclient import TestClient
 
+from literesident.api import create_app
 from literesident.main import build_parser
+from literesident.models.registry import ModelRegistry, ModelSpec
+from literesident.telemetry import TelemetryService
+from scripts import launch_chat
 from scripts.benchmark import main as benchmark_main
+from scripts.benchmark import resolve_cpu_threads
 from scripts.create_ollama_model import build_modelfile, main
+from tests.fakes import FakeResident
+
+ROOT = Path(__file__).resolve().parents[1]
+UI_DIR = ROOT / "src" / "literesident" / "ui"
 
 
 def test_cli_parser_supports_serve_chat_status_and_models():
@@ -78,3 +91,91 @@ def test_benchmark_rejects_invalid_thread_count():
     with pytest.raises(SystemExit) as exc:
         benchmark_main(["--threads", "0"])
     assert exc.value.code == 2
+
+
+def resolve(args_threads, model_name, cpu_threads, settings):
+    settings.resident_model.model_name = model_name
+    registry = ModelRegistry({model_name: ModelSpec(name=model_name, cpu_threads=cpu_threads)})
+    return registry, resolve_cpu_threads(
+        argparse.Namespace(threads=args_threads), settings, registry
+    )
+
+
+def test_benchmark_prefers_the_profile_thread_pin_over_the_global_setting(settings):
+    assert settings.hardware.cpu_threads == 16
+    _, threads = resolve(None, "qwen4-35b-a3b-cpu", 10, settings)
+    assert threads == 10
+    # A per-run resolution must not leak into the shared settings object.
+    assert settings.hardware.cpu_threads == 16
+
+
+def test_benchmark_explicit_threads_override_a_profile_pin(settings):
+    registry, threads = resolve(14, "qwen4-35b-a3b-cpu", 10, settings)
+    assert threads == 14
+    assert registry.get("qwen4-35b-a3b-cpu").cpu_threads == 14
+    assert settings.hardware.cpu_threads == 14
+
+
+def test_benchmark_without_a_pin_or_flag_uses_the_global_thread_count(settings):
+    _, threads = resolve(None, "qwen38-27b-cpu", None, settings)
+    assert threads == 16
+
+
+def ui_asset_table(html: str, statuses: dict[str, int]):
+    def fake_get(url: str, timeout: float = 1.5) -> tuple[int, str]:
+        path = urlsplit(url).path
+        if path == "/":
+            return 200, html
+        status = statuses.get(path, 200)
+        return status, "" if status == 200 else "gone"
+
+    return fake_get
+
+
+def test_page_asset_paths_keeps_only_what_the_browser_fetches_alone():
+    """A download anchor and a data: favicon are not paint-blocking assets."""
+    html = (
+        '<link rel="stylesheet" href="/app.css">'
+        '<link rel="icon" href="data:,">'
+        '<script src="/app.js"></script>'
+        '<script src="https://cdn.example/vendor.js"></script>'
+        '<a href="/connect-a-model.md" download>guide</a>'
+        '<script src="/app.js"></script>'
+    )
+    assert launch_chat.page_asset_paths(html) == ["/app.css", "/app.js"]
+
+
+def test_broken_assets_names_the_file_a_stale_server_cannot_serve(monkeypatch):
+    html = '<link rel="stylesheet" href="/app.css"><script src="/app.js"></script>'
+    monkeypatch.setattr(launch_chat, "_get", ui_asset_table(html, {"/app.js": 404}))
+    assert launch_chat.broken_assets(7777) == ["/app.js"]
+
+
+def test_broken_assets_stays_quiet_for_a_page_that_needs_no_external_file(monkeypatch):
+    """An older build with an inline script is consistent, so opening it is not a fault."""
+    monkeypatch.setattr(launch_chat, "_get", ui_asset_table("<script>const a = 1;</script>", {}))
+    assert launch_chat.broken_assets(7777) == []
+
+
+def test_broken_assets_survives_a_dead_port(monkeypatch):
+    def refuse(url: str, timeout: float = 1.5) -> tuple[int, str]:
+        raise URLError("connection refused")
+
+    monkeypatch.setattr(launch_chat, "_get", refuse)
+    assert launch_chat.broken_assets(7777) == []
+
+
+def test_shipped_page_only_loads_assets_the_app_actually_serves(settings, tmp_path: Path):
+    """The exact mismatch that renders the UI blank: new HTML, a process without the route."""
+    settings.paths.logs_dir = tmp_path / "logs"
+    settings.paths.indexes_dir = tmp_path / "indexes"
+    settings.paths.cache_dir = tmp_path / "cache"
+    settings.paths.knowledge_dir = tmp_path / "knowledge"
+    app = create_app(settings, resident=FakeResident(), telemetry=TelemetryService(settings))
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    paths = launch_chat.page_asset_paths(html)
+    assert paths == ["/app.css", "/app.js"], "assets stay external so the CSP needs no inline"
+    with TestClient(app) as client:
+        for path in paths:
+            assert client.get(path).status_code == 200, path
+        assert client.get("/connect-a-model.md").status_code == 200

@@ -37,6 +37,6 @@ def test_live_resident_generation():
     result = asyncio.run(run())
     assert result.text.strip()
     assert result.stats.model == "qwen38-27b-cpu"
-    assert result.stats.backend == "ollama"
-    assert result.stats.completion_tokens is not None
+    assert result.stats.backend == "llama_cpp_sharded"
+    assert result.stats.completion_tokens is not None and result.stats.completion_tokens > 0
     assert result.stats.total_latency_s > 0

@@ -414,8 +414,8 @@ def test_benchmark_covers_five_strategies_and_all_inventory_names():
 
     report = asyncio.run(run(args))
 
-    assert report["inventory"]["installed_name_count"] == 14
-    assert report["inventory"]["manifest_count"] == 13
+    assert report["inventory"]["installed_name_count"] == 16
+    assert report["inventory"]["manifest_count"] == 15
     assert report["live_small_trace"] is None
     model = report["models"][0]
     assert tuple(model["strategies"]) == STRATEGIES

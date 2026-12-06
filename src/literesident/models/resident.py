@@ -2,14 +2,17 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
+from contextlib import nullcontext
 from typing import Any
 
 import psutil
 from pydantic import BaseModel
 
-from literesident.config import BYTES_PER_GB, BackendName, Settings
+from literesident.config import BYTES_PER_GB, BackendName, Settings, is_provider_backend
+from literesident.models.anthropic import AnthropicBackend
 from literesident.models.base import (
     BackendError,
+    BackendHTTPError,
     BackendStatus,
     BackendUnavailableError,
     ChatMessage,
@@ -23,12 +26,21 @@ from literesident.models.base import (
     StreamEvent,
     has_unclosed_code_fence,
 )
-from literesident.models.context import ContextOverflowError, fit_to_context
+from literesident.models.cloud import REF_PREFIX, parse_cloud_ref
+from literesident.models.context import (
+    ContextOverflowError,
+    estimate_tokens,
+    fit_to_context,
+    parse_backend_overflow,
+    refit_for_backend_overflow,
+)
+from literesident.models.gemini import GeminiBackend
 from literesident.models.guard import ModelMemoryGuard
 from literesident.models.ollama import OllamaBackend
 from literesident.models.openai_compat import OpenAiCompatBackend
-from literesident.models.registry import ModelRegistry, same_model_name
-from literesident.telemetry import GenerationMonitor
+from literesident.models.registry import ModelRegistry, ModelRole, same_model_name
+from literesident.models.sharded_llama_cpp import ShardedLlamaCppBackend
+from literesident.telemetry.monitor import GenerationMonitor
 
 
 class ResidentHealth(BaseModel):
@@ -41,14 +53,36 @@ class ResidentHealth(BaseModel):
 
 
 def build_backend(name: BackendName, settings: Settings) -> InferenceBackend:
-    endpoint = settings.backends.endpoint(name)
+    """Construct the backend a name selects: a local runtime or a cloud provider."""
     if name == "ollama":
-        return OllamaBackend(endpoint)
-    return OpenAiCompatBackend(endpoint, name=name)
+        return OllamaBackend(settings.backends.endpoint(name))
+    if name == "llama_cpp_sharded":
+        return ShardedLlamaCppBackend(settings)
+    provider = settings.providers.get(name)
+    if provider is None:
+        return OpenAiCompatBackend(settings.backends.endpoint(name), name=name)
+    api_key = settings.provider_api_key(name)
+    if provider.kind == "anthropic":
+        return AnthropicBackend(provider, name=name, api_key=api_key)
+    if provider.kind == "gemini":
+        return GeminiBackend(provider, name=name, api_key=api_key)
+    return OpenAiCompatBackend(
+        provider,
+        name=name,
+        api_key=api_key,
+        runs_remotely=True,
+        extra_headers=provider.extra_headers,
+    )
 
 
 _MAX_CONTINUATIONS = 2
 _MIN_CONTINUATION_TOKENS = 16
+
+#: A backend is asked for ``max_tokens`` but cannot be required to honour it, so the answer a
+#: stream produces is capped in characters. 16 characters per requested token is generous even
+#: for scripts the estimator charges two tokens per character.
+_STREAM_CEILING_CHARS_PER_TOKEN = 16
+_MIN_STREAM_CEILING_CHARS = 4096
 _CONTINUATION_PROMPT = (
     "Continue the previous assistant answer exactly where it stopped. "
     "The previous message already contains all code written so far; do not repeat it. "
@@ -144,6 +178,17 @@ def _merge_generation_stats(
         if weighted_rates
         else total.backend_tokens_per_second or new.backend_tokens_per_second
     )
+    weighted_prompt_rates = [
+        (stats.prompt_tokens_per_second, stats.prompt_tokens)
+        for stats in (total, new)
+        if stats.prompt_tokens_per_second is not None and stats.prompt_tokens
+    ]
+    prompt_rate = (
+        sum(rate * tokens for rate, tokens in weighted_prompt_rates)
+        / sum(tokens for _, tokens in weighted_prompt_rates)
+        if weighted_prompt_rates
+        else total.prompt_tokens_per_second or new.prompt_tokens_per_second
+    )
     return total.model_copy(
         update={
             "prompt_tokens": _add_optional(total.prompt_tokens, new.prompt_tokens),
@@ -168,6 +213,7 @@ def _merge_generation_stats(
                 else None
             ),
             "backend_tokens_per_second": backend_rate,
+            "prompt_tokens_per_second": prompt_rate,
             "load_latency_s": _add_optional(total.load_latency_s, new.load_latency_s),
         }
     )
@@ -189,7 +235,12 @@ class ResidentModel:
         if fallback and fallback not in self._backends:
             self._backends[fallback] = build_backend(fallback, settings)
         self._active_backend: BackendName | None = None
-        self._ollama_load_locks: dict[tuple[BackendName, str], asyncio.Lock] = {}
+        # Provider backends live apart from the local ones: select_backend() and health()
+        # iterate _backends, and a cloud endpoint that answers a ping must never be chosen
+        # as the resident runtime.
+        self._provider_backends: dict[BackendName, InferenceBackend] = {}
+        self._ollama_admission_locks: dict[BackendName, asyncio.Lock] = {}
+        self._managed_generation_locks: dict[BackendName, asyncio.Lock] = {}
 
     @property
     def settings(self) -> Settings:
@@ -207,46 +258,109 @@ class ResidentModel:
         return (
             same_model_name(model_name, self.configured_model)
             or self._registry.get(model_name) is not None
+            or self._target(model_name) is not None
         )
 
+    def _target(self, model_name: str) -> tuple[BackendName, str, str] | None:
+        """Resolve a ``@provider:model`` reference to a (backend, model, role) candidate."""
+        reference = parse_cloud_ref(model_name, self._settings.providers)
+        if reference is None:
+            return None
+        provider, provider_model = reference
+        return provider, provider_model, ModelRole.GENERAL.value
+
+    def _require_model(self, requested_model: str) -> None:
+        if self.supports_model(requested_model):
+            return
+        if requested_model.strip().startswith(REF_PREFIX):
+            raise ValueError(
+                f"{requested_model!r} names a provider that config/settings.yaml does not "
+                "define; pick a model from the cloud list in the chat UI"
+            )
+        raise ValueError(f"model {requested_model!r} is not present in the model registry")
+
     def _backend(self, name: BackendName) -> InferenceBackend:
-        if name not in self._backends:
-            self._backends[name] = build_backend(name, self._settings)
-        return self._backends[name]
+        if name in self._backends:
+            return self._backends[name]
+        if name in self._provider_backends:
+            return self._provider_backends[name]
+        backend = build_backend(name, self._settings)
+        if is_provider_backend(name):
+            self._provider_backends[name] = backend
+        else:
+            self._backends[name] = backend
+        return backend
+
+    def invalidate_provider(self, name: str) -> None:
+        """Drop a cached provider client so a reconnected vendor's new key or endpoint is used."""
+        self._provider_backends.pop(name, None)
 
     async def unload_models(self, model_name: str | None = None) -> list[str]:
         backend_name, _ = await self.select_backend()
         backend = self._backend(backend_name)
-        loaded = await backend.loaded_models()
-        if loaded is None:
-            raise BackendError("the active backend cannot report or unload loaded models")
-        targets = [
-            item.name
-            for item in loaded
-            if item.name and (model_name is None or same_model_name(item.name, model_name))
-        ]
-        for target in targets:
-            await backend.unload_model(target)
-        return targets
+        lock = (
+            self._managed_generation_locks.setdefault(backend_name, asyncio.Lock())
+            if backend_name == "llama_cpp_sharded"
+            else None
+        )
+        async with lock or nullcontext():
+            if isinstance(backend, ShardedLlamaCppBackend):
+                active_model = backend.active_model_name
+                targets = [
+                    active_model
+                ] if active_model and (
+                    model_name is None or same_model_name(active_model, model_name)
+                ) else []
+                for target in targets:
+                    await backend.unload_model(target)
+                return targets
+            loaded = await backend.loaded_models()
+            if loaded is None:
+                raise BackendError("the active backend cannot report or unload loaded models")
+            targets = [
+                item.name
+                for item in loaded
+                if item.name and (model_name is None or same_model_name(item.name, model_name))
+            ]
+            for target in targets:
+                await backend.unload_model(target)
+            return targets
 
     async def loaded_models(self) -> list[LoadedModel] | None:
         backend_name, _ = await self.select_backend()
         return await self._backend(backend_name).loaded_models()
 
+    async def shard_status(self) -> dict[str, Any]:
+        backend_name, _ = await self.select_backend()
+        backend = self._backend(backend_name)
+        if isinstance(backend, ShardedLlamaCppBackend):
+            return await backend.shard_status()
+        return {"runtime_attached": False, "active_model": None}
+
+    async def restore_native_runtime(self) -> dict[str, Any] | None:
+        """Reattach to a native server that survived a previous app process."""
+        backend = self._backend(self._settings.resident_model.backend)
+        if isinstance(backend, ShardedLlamaCppBackend):
+            return await backend.restore()
+        return None
+
     async def preload(self, model_name: str | None = None) -> dict[str, Any]:
         requested_model = model_name or self.configured_model
-        if not self.supports_model(requested_model):
-            raise ValueError(f"model {requested_model!r} is not present in the model registry")
+        self._require_model(requested_model)
         if same_model_name(requested_model, self.configured_model):
             backend_name, selected_model = await self.select_backend()
             role = "resident"
         else:
-            spec = self._registry.get(requested_model)
-            if spec is None:
+            target = self._target(requested_model)
+            spec = None if target is not None else self._registry.get(requested_model)
+            if target is None and spec is None:
                 raise ValueError(f"model {requested_model!r} is not present in the model registry")
-            backend_name = spec.backend or self._settings.resident_model.backend
-            selected_model = requested_model
-            role = spec.role.value
+            if target is not None:
+                backend_name, selected_model, role = target
+            else:
+                backend_name = spec.backend or self._settings.resident_model.backend
+                selected_model = requested_model
+                role = spec.role.value
         request = self._request(
             selected_model,
             "",
@@ -260,13 +374,19 @@ class ResidentModel:
             None,
             role=role,
         )
-        await self._ensure_backend_ready(
-            backend_name,
-            self._backend(backend_name),
-            request,
-            role,
-            force_preload=True,
+        lock = (
+            self._managed_generation_locks.setdefault(backend_name, asyncio.Lock())
+            if backend_name == "llama_cpp_sharded"
+            else None
         )
+        async with lock or nullcontext():
+            await self._ensure_backend_ready(
+                backend_name,
+                self._backend(backend_name),
+                request,
+                role,
+                force_preload=True,
+            )
         return {
             "model": request.model,
             "backend": backend_name,
@@ -321,13 +441,63 @@ class ResidentModel:
         top_k: int | None = None,
         thinking: bool | None = None,
         model: str | None = None,
+        seed: int | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        requested_model = model or self.configured_model
+        target = self._target(requested_model)
+        spec = None if target is not None else self._registry.get(requested_model)
+        if target is not None:
+            backend_name = target[0]
+        elif spec is not None and not same_model_name(requested_model, self.configured_model):
+            backend_name = spec.backend or self._settings.resident_model.backend
+        else:
+            backend_name = self._settings.resident_model.backend
+        lock = (
+            self._managed_generation_locks.setdefault(backend_name, asyncio.Lock())
+            if backend_name == "llama_cpp_sharded"
+            else None
+        )
+        async with lock or nullcontext():
+            async for event in self._stream(
+                prompt,
+                system_prompt,
+                context,
+                max_tokens,
+                temperature,
+                stop,
+                top_p=top_p,
+                top_k=top_k,
+                thinking=thinking,
+                model=model,
+                seed=seed,
+            ):
+                yield event
+
+    async def _stream(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        context: Sequence[ChatMessage] = (),
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        stop: Sequence[str] = (),
+        *,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        thinking: bool | None = None,
+        model: str | None = None,
+        seed: int | None = None,
     ) -> AsyncIterator[StreamEvent]:
         if not prompt.strip():
             raise ValueError("prompt must not be empty")
         requested_model = model or self.configured_model
-        if not self.supports_model(requested_model):
-            raise ValueError(f"model {requested_model!r} is not present in the model registry")
-        if same_model_name(requested_model, self.configured_model):
+        self._require_model(requested_model)
+        target = self._target(requested_model)
+        if target is not None:
+            # A cloud reference has one route: the provider that names it. Falling back to a
+            # local model here would answer the user with a model they did not pick.
+            candidates = [target]
+        elif same_model_name(requested_model, self.configured_model):
             selected, selected_model = await self.select_backend()
             candidates: list[tuple[BackendName, str, str]] = [
                 (selected, selected_model, "resident"),
@@ -357,11 +527,12 @@ class ResidentModel:
                 top_k,
                 thinking,
                 role=role,
+                seed=seed,
             )
             request, prompt_tokens = fit_to_context(request)
             answer_budget = request.max_tokens
             await self._ensure_backend_ready(backend_name, backend, request, role)
-            endpoint = self._settings.backends.endpoint(backend_name)
+            endpoint = self._settings.endpoint(backend_name)
             produced_text = False
             completion: StreamEvent | None = None
             answer_parts: list[str] = []
@@ -376,37 +547,88 @@ class ResidentModel:
                 [request.context[-1].content] if continuation_filter is not None else []
             )
             generated_tokens = 0
+            output_ceiling = max(
+                _MIN_STREAM_CEILING_CHARS,
+                (answer_budget or 0) * _STREAM_CEILING_CHARS_PER_TOKEN,
+            )
+            emitted_chars = 0
+            ceiling_hit = False
             stats: GenerationStats | None = None
             continuations = 0
+            overflow_retries = 0
             try:
                 async with GenerationMonitor(
                     endpoint.process_names, self._settings.telemetry.sample_interval_ms
                 ) as monitor:
                     while True:
                         turn_completion: StreamEvent | None = None
-                        async for event in backend.stream(request):
-                            text = event.text
-                            if text:
-                                produced_text = True
-                            if continuation_filter is not None:
-                                text = continuation_filter.feed(text)
-                                if event.done:
-                                    text += continuation_filter.finish()
-                            if text:
-                                answer_parts.append(text)
-                                fence_parts.append(text)
-                            if event.done:
+                        turn_stream = backend.stream(request)
+                        try:
+                            async for event in turn_stream:
+                                text = event.text
                                 if text:
-                                    yield StreamEvent(text=text)
-                                if event.stats is None:
-                                    raise RuntimeError(
-                                        "backend completion event did not include statistics"
-                                    )
-                                if event.stats.prompt_tokens is None:
-                                    event.stats.prompt_tokens_estimated = prompt_tokens
-                                turn_completion = event
-                            else:
-                                yield event.model_copy(update={"text": text})
+                                    produced_text = True
+                                if continuation_filter is not None:
+                                    text = continuation_filter.feed(text)
+                                    if event.done:
+                                        text += continuation_filter.finish()
+                                if text:
+                                    answer_parts.append(text)
+                                    fence_parts.append(text)
+                                    emitted_chars += len(text)
+                                if event.done:
+                                    if text:
+                                        yield StreamEvent(text=text)
+                                    if event.stats is None:
+                                        raise RuntimeError(
+                                            "backend completion event did not include statistics"
+                                        )
+                                    if event.stats.prompt_tokens is None:
+                                        event.stats.prompt_tokens_estimated = prompt_tokens
+                                    turn_completion = event
+                                else:
+                                    yield event.model_copy(update={"text": text})
+                                    if emitted_chars >= output_ceiling:
+                                        ceiling_hit = True
+                                        break
+                        except BackendHTTPError as exc:
+                            overflow = parse_backend_overflow(exc.detail)
+                            if overflow is None:
+                                raise
+                            if not produced_text and overflow_retries < 1:
+                                overflow_retries += 1
+                                request, prompt_tokens = refit_for_backend_overflow(
+                                    request, overflow
+                                )
+                                answer_budget = request.max_tokens
+                                output_ceiling = max(
+                                    _MIN_STREAM_CEILING_CHARS,
+                                    (answer_budget or 0) * _STREAM_CEILING_CHARS_PER_TOKEN,
+                                )
+                                continue
+                            raise ContextOverflowError(
+                                f"the backend needs {overflow.prompt_tokens} tokens of its "
+                                f"{overflow.context_tokens}-token context for this request, "
+                                "leaving no room to answer; shorten the conversation, detach "
+                                "the knowledge base, or lower the answer length"
+                            ) from exc
+                        finally:
+                            await turn_stream.aclose()
+                        if ceiling_hit:
+                            answer_text = "".join(answer_parts)
+                            if stats is None:
+                                stats = GenerationStats(
+                                    model=model_name,
+                                    backend=backend_name,
+                                    completion_tokens=estimate_tokens(answer_text),
+                                    prompt_tokens_estimated=prompt_tokens,
+                                    token_counts="estimated",
+                                )
+                            monitor.track_stats(stats)
+                            completion = StreamEvent(
+                                done=True, finish_reason=FinishReason.LENGTH, stats=stats
+                            )
+                            break
                         if turn_completion is None:
                             raise BackendError(
                                 f"{backend_name} closed the stream before signalling completion"
@@ -459,6 +681,7 @@ class ResidentModel:
                             top_k,
                             thinking,
                             role=role,
+                            seed=seed,
                         )
                         try:
                             request, prompt_tokens = fit_to_context(request)
@@ -495,6 +718,8 @@ class ResidentModel:
         confirmed_loaded: bool = False,
     ) -> None:
         if not isinstance(backend, OllamaBackend):
+            if isinstance(backend, ShardedLlamaCppBackend):
+                await backend.restore()
             await self._guard.ensure_allowed(
                 backend,
                 request.model,
@@ -502,10 +727,14 @@ class ResidentModel:
                 confirmed_loaded=confirmed_loaded,
             )
             if force_preload:
+                if getattr(backend, "runs_remotely", False):
+                    raise BackendError(
+                        f"{backend_name} is a cloud provider: its weights never load locally, "
+                        "so there is nothing to preload"
+                    )
                 await backend.preload(request)
             return
-        key = (backend_name, request.model)
-        lock = self._ollama_load_locks.setdefault(key, asyncio.Lock())
+        lock = self._ollama_admission_locks.setdefault(backend_name, asyncio.Lock())
         async with lock:
             decision = await self._guard.ensure_allowed(
                 backend,
@@ -529,6 +758,7 @@ class ResidentModel:
         top_k: int | None = None,
         thinking: bool | None = None,
         model: str | None = None,
+        seed: int | None = None,
     ) -> GenerationResult:
         text: list[str] = []
         finish_reason = FinishReason.STOP
@@ -544,6 +774,7 @@ class ResidentModel:
             top_k=top_k,
             thinking=thinking,
             model=model,
+            seed=seed,
         ):
             text.append(event.text)
             if event.finish_reason is not None:
@@ -558,8 +789,17 @@ class ResidentModel:
         backend_name, _ = await self.select_backend()
         return await self._backends[backend_name].list_models()
 
+    async def provider_models(self, provider: str) -> list[RemoteModel]:
+        """What a provider's key can reach right now, straight from that provider."""
+        if self._settings.providers.get(provider) is None:
+            raise ValueError(f"{provider!r} is not a configured provider")
+        return await self._backend(provider).list_models()
+
     async def close(self) -> None:
-        return None
+        for backend in (*self._backends.values(), *self._provider_backends.values()):
+            close = getattr(backend, "close", None)
+            if close is not None:
+                await close()
 
     def _model_for(self, backend_name: BackendName) -> str:
         if backend_name == self._settings.resident_model.backend:
@@ -583,6 +823,7 @@ class ResidentModel:
         thinking: bool | None,
         *,
         role: str,
+        seed: int | None = None,
     ) -> GenerationRequest:
         settings = self._settings.resident_model
         spec = self._registry.get(model_name)
@@ -613,9 +854,14 @@ class ResidentModel:
             stop=tuple(stop),
             context_tokens=context_tokens,
             num_gpu=self._settings.deep_model.num_gpu if deep else settings.num_gpu,
-            num_thread=self._settings.hardware.cpu_threads,
+            num_thread=(
+                spec.cpu_threads
+                if spec is not None and spec.cpu_threads is not None
+                else self._settings.hardware.cpu_threads
+            ),
             keep_alive=(
                 f"{self._settings.deep_model.idle_unload_seconds}s" if deep else settings.keep_alive
             ),
             thinking=default_thinking if thinking is None else thinking,
+            seed=seed,
         )

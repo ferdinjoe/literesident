@@ -6,7 +6,7 @@ import psutil
 from pydantic import BaseModel
 
 from literesident.config import BYTES_PER_GB, Settings
-from literesident.models.base import BackendError, InferenceBackend
+from literesident.models.base import BackendError, InferenceBackend, LoadedModel
 from literesident.models.registry import EstimateSource, ModelRegistry, same_model_name
 
 
@@ -51,19 +51,67 @@ class ModelMemoryGuard:
         role: str = "resident",
         confirmed_loaded: bool = False,
     ) -> RamDecision:
-        projection = await self._project(backend, model_name)
         available_gb = psutil.virtual_memory().available / BYTES_PER_GB
         budget_gb = self._settings.hardware.model_budget_gb
         if role == "deep":
             budget_gb = min(budget_gb, self._settings.deep_model.ram_guardrail_gb)
         minimum_free = self._settings.hardware.min_free_after_load_gb
-        loaded_models = await self._loaded_models(backend)
+        if getattr(backend, "runs_remotely", False):
+            # A provider runs the weights, so this machine reserves nothing and no local
+            # RAM check can meaningfully allow or refuse the request. Listing the provider's
+            # catalogue on every turn would only cost a request.
+            return self._decision(
+                model_name,
+                True,
+                0.0,
+                EstimateSource.REMOTE,
+                budget_gb,
+                available_gb,
+                minimum_free,
+                False,
+                "the provider runs this model on its own servers; no local RAM is reserved",
+                other_loaded_ram=0.0,
+                total_projected=0.0,
+            )
+        projection = await self._project(backend, model_name)
+        loaded_models, inventory_failed = await self._loaded_models(backend)
+        exclusive = bool(getattr(backend, "exclusive_model_residency", False))
         # A completed turn proves the model is active even if /api/ps briefly omits it.
         already_loaded = confirmed_loaded or (
             loaded_models is not None
             and any(same_model_name(model.name, model_name) for model in loaded_models)
         )
-        other_loaded_ram = self._other_loaded_ram(loaded_models, model_name)
+        if exclusive and not already_loaded and loaded_models is None:
+            return self._decision(
+                model_name,
+                False,
+                projection.ram_gb if projection else None,
+                projection.source if projection else EstimateSource.UNKNOWN,
+                budget_gb,
+                available_gb,
+                minimum_free,
+                False,
+                "RAM use of the replaceable sharded model cannot be established",
+            )
+        other_loaded_ram = (
+            None if inventory_failed else self._other_loaded_ram(loaded_models, model_name)
+        )
+        if exclusive and not already_loaded and loaded_models:
+            reclaimable = self._exclusive_reclaimable_ram(loaded_models, model_name)
+            if reclaimable is None:
+                return self._decision(
+                    model_name,
+                    False,
+                    projection.ram_gb if projection else None,
+                    projection.source if projection else EstimateSource.UNKNOWN,
+                    budget_gb,
+                    available_gb,
+                    minimum_free,
+                    False,
+                    "reclaimable RAM for the active sharded model cannot be established",
+                )
+            available_gb += reclaimable
+            other_loaded_ram = 0.0
 
         if projection is None:
             return self._decision(
@@ -179,11 +227,26 @@ class ModelMemoryGuard:
             EstimateSource.DISK_SIZE,
         )
 
-    async def _loaded_models(self, backend: InferenceBackend):
+    async def _loaded_models(
+        self, backend: InferenceBackend
+    ) -> tuple[list[LoadedModel] | None, bool]:
         try:
-            return await backend.loaded_models()
+            return await backend.loaded_models(), False
         except BackendError:
-            return None
+            return None, True
+
+    def _exclusive_reclaimable_ram(self, loaded_models, model_name: str) -> float | None:
+        total = 0.0
+        for loaded in loaded_models:
+            if same_model_name(loaded.name, model_name):
+                continue
+            if loaded.private_size_gb is not None:
+                total += loaded.private_size_gb
+            elif loaded.size_gb is not None:
+                total += loaded.size_gb
+            else:
+                return None
+        return total
 
     def _other_loaded_ram(self, loaded_models, model_name: str) -> float | None:
         if loaded_models is None:

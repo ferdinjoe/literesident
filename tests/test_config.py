@@ -14,11 +14,16 @@ def test_default_settings_load_and_resolve_paths():
     assert settings.hardware.model_budget_gb == 20
     assert settings.hardware.cpu_threads == 16
     assert settings.resident_model.model_name == "qwen38-27b-cpu"
+    assert settings.resident_model.backend == "llama_cpp_sharded"
+    assert settings.resident_model.fallback_backend is None
     assert settings.resident_model.context_tokens == 4096
     assert settings.resident_model.num_gpu == 0
     assert settings.backends.ollama.timeout_seconds == 300
     assert settings.backends.ollama.first_token_timeout_seconds == 900
+    assert settings.backends.llama_cpp_sharded.shard_window_mib == 11264
+    assert settings.backends.llama_cpp_sharded.artifacts_root == Path("data/runtime_shards")
     assert settings.deep_model.enabled is False
+    assert settings.deep_model.backend == "llama_cpp_sharded"
     assert settings.deep_model.model_name == "qwen38-27b-cpu"
     assert settings.deep_model.quantization == "UD-Q2_K_XL"
     assert settings.deep_model.num_gpu == 0
@@ -43,12 +48,37 @@ def test_environment_override_changes_scalar():
     assert settings.resident_model.model_name == "local-test"
 
 
-def test_none_override_unsets_optional_fallback():
+def test_none_override_keeps_fallback_disabled():
     settings = load_settings(
         ROOT / "config" / "settings.yaml",
         environ={"LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND": "none"},
     )
     assert settings.resident_model.fallback_backend is None
+
+
+@pytest.mark.parametrize("backend", ["ollama", "llama_cpp"])
+def test_whole_model_resident_backend_override_is_rejected(backend):
+    with pytest.raises(ConfigError, match="resident_model.backend"):
+        load_settings(
+            ROOT / "config" / "settings.yaml",
+            environ={"LITERESIDENT__RESIDENT_MODEL__BACKEND": backend},
+        )
+
+
+def test_whole_model_fallback_override_is_rejected():
+    with pytest.raises(ConfigError, match="resident_model.fallback_backend"):
+        load_settings(
+            ROOT / "config" / "settings.yaml",
+            environ={"LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND": "llama_cpp"},
+        )
+
+
+def test_whole_model_deep_backend_override_is_rejected():
+    with pytest.raises(ConfigError, match="deep_model.backend"):
+        load_settings(
+            ROOT / "config" / "settings.yaml",
+            environ={"LITERESIDENT__DEEP_MODEL__BACKEND": "ollama"},
+        )
 
 
 def test_missing_explicit_settings_file_fails():

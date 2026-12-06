@@ -1,7 +1,9 @@
 """Build a shard manifest from installed Ollama models and local GGUF metadata."""
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import re
 import struct
@@ -25,6 +27,14 @@ class TensorInfo:
     name: str
     offset: int
     size: int
+    elements: int = 0
+
+
+@dataclass(frozen=True)
+class GgufHeader:
+    metadata: dict[str, Any]
+    tensors: list[TensorInfo]
+    parameter_count: int
 
 
 _FIXED_VALUE_SIZES = {
@@ -146,6 +156,50 @@ _DENSE_BLOCK_SUFFIXES = {
             "ffn_up.weight",
         }
     ),
+    "qwen4exp": frozenset(
+        {
+            "attn_k.weight",
+            "attn_k_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_q_norm.weight",
+            "attn_qkv_gate.weight",
+            "attn_v.weight",
+            "ffn_down_shexp.weight",
+            "ffn_gate_inp.weight",
+            "ffn_gate_inp_shexp.weight",
+            "ffn_gate_shexp.weight",
+            "ffn_up_shexp.weight",
+            "hc_attn_down_inject.weight",
+            "hc_attn_norm.weight",
+            "hc_attn_up.weight",
+            "hc_ffn_down_inject.weight",
+            "hc_ffn_norm.weight",
+            "hc_ffn_up.weight",
+            "indexer.k_norm.weight",
+            "indexer.k_proj.weight",
+            "indexer.q_norm.weight",
+            "indexer.q_proj.weight",
+            "nextn.eh_proj.weight",
+            "nextn.enorm.weight",
+            "nextn.hc_head_down.weight",
+            "nextn.hc_head_norm.weight",
+            "nextn.hc_head_up.weight",
+            "nextn.hnorm.weight",
+            "ple_conv1d.weight",
+            "ple_key.weight",
+            "ple_norm_conv.weight",
+            "ple_norm_key.weight",
+            "ple_norm_query.weight",
+            "ple_value.weight",
+            "ssm_a",
+            "ssm_beta_alpha.weight",
+            "ssm_conv1d.weight",
+            "ssm_dt.bias",
+            "ssm_norm.weight",
+            "ssm_out.weight",
+        }
+    ),
     "qwen35": frozenset(
         {
             "attn_gate.weight",
@@ -177,6 +231,20 @@ _DENSE_BLOCK_SUFFIXES = {
     ),
 }
 _DERIVED_KV_ARCHITECTURES = frozenset({"llama", "phi3", "qwen2", "qwen25vl"})
+
+# Routed experts fused into one tensor per projection.  They can only be inventoried as
+# expert shards when the GGUF itself declares how many experts a layer holds, so the
+# expert range is measured metadata rather than a guessed row count.
+_FUSED_EXPERT_SUFFIXES = {
+    "qwen4exp": frozenset(
+        {
+            "ffn_down_exps.weight",
+            "ffn_gate_exps.weight",
+            "ffn_up_exps.weight",
+        }
+    )
+}
+_LAZY_STREAM_TENSORS = frozenset({"per_layer_token_embd.weight"})
 
 _GGML_TYPES = {
     0: (1, 4),
@@ -276,6 +344,10 @@ def _tensor_size(dimensions: list[int], tensor_type: int) -> int:
 
 
 def read_gguf_tensors(path: Path) -> list[TensorInfo]:
+    return read_gguf_header(path).tensors
+
+
+def read_gguf_header(path: Path) -> GgufHeader:
     file_size = path.stat().st_size
     with path.open("rb") as stream:
         magic = _read_exact(stream, 4, file_size, "magic")
@@ -338,7 +410,14 @@ def read_gguf_tensors(path: Path) -> list[TensorInfo]:
                 raise InventoryError(
                     f"{path}: tensor {name!r} offset is not aligned to {alignment} bytes"
                 )
-            tensors.append(TensorInfo(name=name, offset=relative_offset, size=size))
+            tensors.append(
+                TensorInfo(
+                    name=name,
+                    offset=relative_offset,
+                    size=size,
+                    elements=math.prod(dimensions),
+                )
+            )
         data_offset = (stream.tell() + alignment - 1) // alignment * alignment
         absolute: list[TensorInfo] = []
         for tensor in tensors:
@@ -347,14 +426,25 @@ def read_gguf_tensors(path: Path) -> list[TensorInfo]:
                 raise InventoryError(
                     f"{path}: tensor {tensor.name!r} extends beyond the source blob"
                 )
-            absolute.append(TensorInfo(name=tensor.name, offset=offset, size=tensor.size))
+            absolute.append(
+                TensorInfo(
+                    name=tensor.name,
+                    offset=offset,
+                    size=tensor.size,
+                    elements=tensor.elements,
+                )
+            )
     absolute.sort(key=lambda tensor: tensor.offset)
     for previous, current in zip(absolute, absolute[1:], strict=False):
         if current.offset < previous.offset + previous.size:
             raise InventoryError(
                 f"{path}: tensors {previous.name!r} and {current.name!r} overlap"
             )
-    return absolute
+    return GgufHeader(
+        metadata=metadata,
+        tensors=absolute,
+        parameter_count=sum(tensor.elements for tensor in absolute),
+    )
 
 
 def _request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -374,18 +464,25 @@ def _manifest_name(path: Path, root: Path) -> str:
     if len(parts) < 4:
         raise InventoryError(f"unexpected Ollama manifest path: {path}")
     registry, namespace, model, tag = parts[-4:]
-    if registry == "registry.ollama.ai" and namespace == "library":
+    if registry in ("registry.ollama.ai", "ollama.com") and namespace == "library":
         return f"{model}:{tag}"
     if registry == "hf.co":
         return f"{registry}/{namespace}/{model}:{tag}"
-    return f"{namespace}/{model}:{tag}"
+    if registry in ("registry.ollama.ai", "ollama.com"):
+        return f"{namespace}/{model}:{tag}"
+    raise InventoryError(f"unexpected Ollama registry directory: {path}")
 
 
 def _manifest_index(root: Path) -> dict[str, Path]:
+    # Ollama writes older models under manifests/ and newer ones under manifests-v2/.
     index: dict[str, Path] = {}
-    for path in root.rglob("*"):
-        if path.is_file():
-            index[normalize_model_name(_manifest_name(path, root))] = path
+    for dirname in ("manifests-v2", "manifests"):
+        base = root / dirname
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if path.is_file():
+                index.setdefault(normalize_model_name(_manifest_name(path, base)), path)
     return index
 
 
@@ -414,16 +511,28 @@ def _blob_path(root: Path, digest: str) -> Path:
     return path
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(8 * 1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _group_key(
-    name: str, architecture: str
+    name: str, architecture: str, expert_count: int | None = None
 ) -> tuple[str, int | None, tuple[int, ...]]:
     folded = name.casefold()
+    block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
+    if block and expert_count and expert_count > 0:
+        expert_suffixes = _FUSED_EXPERT_SUFFIXES.get(architecture.casefold())
+        if expert_suffixes is not None and block.group(2) in expert_suffixes:
+            return ("expert", int(block.group(1)), tuple(range(expert_count)))
     if "expert" in folded or re.search(r"(?:^|[._])exps?(?:[._]|$)", folded):
         raise InventoryError(
             f"expert tensor {name!r} requires an explicit expert-range manifest; "
             "fused expert tensors are not guessed"
         )
-    block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
     if block:
         layer = int(block.group(1))
         suffix = block.group(2)
@@ -438,6 +547,8 @@ def _group_key(
         return ("vision", None, ())
     if name.startswith(("audio.", "a.")):
         return ("audio", None, ())
+    if name in _LAZY_STREAM_TENSORS:
+        return ("lazy", None, ())
     return ("core", None, ())
 
 
@@ -447,11 +558,14 @@ def _shard_runs(
     source_label: str,
     digest: str,
     tensors: list[TensorInfo],
+    *,
+    expert_count: int | None = None,
+    uri: str | None = None,
 ) -> list[ShardSpec]:
     ordered = sorted(tensors, key=lambda tensor: tensor.offset)
     runs: list[tuple[tuple[str, int | None, tuple[int, ...]], list[TensorInfo]]] = []
     for tensor in ordered:
-        key = _group_key(tensor.name, architecture)
+        key = _group_key(tensor.name, architecture, expert_count)
         if not runs or runs[-1][0] != key:
             runs.append((key, [tensor]))
         else:
@@ -472,20 +586,23 @@ def _shard_runs(
         end = max(tensor.offset + tensor.size for tensor in run)
         layer_label = layer if layer is not None else "core"
         shard_id = f"{model}:{source_label}:{kind}:{layer_label}:{run_index}"
+        # Only a run of ordinary core tensors is pinned.  The lazily-read per-layer embedding
+        # table gets its own run so a merged file cannot pin gigabytes beside token_embd.
+        pinned = kind == "core"
         shards.append(
             ShardSpec(
                 id=shard_id,
                 model=model,
                 kind=shard_kind,
-                uri=f"blob://{digest}",
+                uri=uri or f"blob://{digest}",
                 offset_bytes=start,
                 size_bytes=end - start,
                 source_digest=digest,
                 layer_start=layer,
                 layer_end=layer,
                 expert_ids=expert_ids,
-                residency="resident" if kind == "core" else "stream",
-                evictable=kind != "core",
+                residency="resident" if pinned else "stream",
+                evictable=not pinned,
                 task_tags=("inference",),
                 tensor_count=len(run),
                 provenance="measured",
@@ -549,8 +666,92 @@ def _kv_profile(model: str, info: dict[str, Any], context_tokens: int) -> KVCach
     )
 
 
+def _expert_count(info: dict[str, Any], architecture: str) -> int | None:
+    value = info.get(f"{architecture}.expert_count")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value > 0 else None
+
+
+def build_manifest_from_gguf(
+    paths: list[Path],
+    *,
+    name: str,
+    context_tokens: int,
+    quantization: str | None = None,
+) -> dict[str, Any]:
+    """Inventory a local GGUF that Ollama cannot install or describe itself."""
+    info: dict[str, Any] = {}
+    tensors: list[TensorInfo] = []
+    sizes: list[int] = []
+    for path in paths:
+        if not path.is_file():
+            raise InventoryError(f"GGUF file is missing: {path}")
+        header = read_gguf_header(path)
+        if not header.tensors:
+            raise InventoryError(f"GGUF file has no tensors: {path}")
+        split_count = header.metadata.get("split.count")
+        if isinstance(split_count, int) and split_count > 1:
+            raise InventoryError(
+                f"{path.name} is split {header.metadata.get('split.no')} of {split_count}; "
+                "merge the split with llama-gguf-split --merge before inventorying it"
+            )
+        info.update(header.metadata)
+        tensors.extend(header.tensors)
+        sizes.append(path.stat().st_size)
+    architecture_value = info.get("general.architecture")
+    if not architecture_value:
+        raise InventoryError(f"general.architecture is missing from {paths[0]}")
+    architecture = str(architecture_value)
+    native_context = int(info.get(f"{architecture}.context_length") or 0)
+    if native_context < 1:
+        raise InventoryError(f"native context length is unknown for {name}")
+    parameter_count = sum(tensor.elements for tensor in tensors)
+    if parameter_count < 1:
+        raise InventoryError(f"parameter count could not be measured for {name}")
+    quantization_label = quantization or str(
+        info.get("general.quantization") or f"gguf-file-type-{info.get('general.file_type')}"
+    )
+    digest = "sha256:" + _sha256_file(paths[0])
+    budgeted_context = min(context_tokens, native_context)
+    shards = _shard_runs(
+        name,
+        architecture,
+        "model",
+        digest,
+        tensors,
+        expert_count=_expert_count(info, architecture),
+        uri=f"file://{paths[0].as_posix()}",
+    )
+    manifest = ModelManifest(
+        name=name,
+        digest=digest,
+        architecture=architecture,
+        parameter_count=parameter_count,
+        quantization=quantization_label,
+        context_tokens=budgeted_context,
+        source_size_bytes=sizes[0],
+        source_uri=f"file://{paths[0].as_posix()}",
+        source_digest=digest,
+        provenance="measured",
+        shards=tuple(shards),
+        kv_profile=_kv_profile(name, info, budgeted_context),
+        metadata={
+            "installed_names": [name],
+            "native_context_tokens": native_context,
+            "inference_layer_size_bytes": sizes,
+            "inference_layer_digests": [digest],
+            "aggregate_inference_layer_size_bytes": sum(sizes),
+            "source_blob_size_bytes": sizes[0],
+            "source_path": str(paths[0].resolve()),
+            "inventory_entry_count": 1,
+        },
+    )
+    return {"schema_version": 1, "models": [manifest.model_dump(mode="json")]}
+
+
 def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> dict[str, Any]:
-    index = _manifest_index(models_root / "manifests")
+    index = _manifest_index(models_root)
     entries = _request_json(f"{ollama_url}/api/tags")["models"]
     grouped: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     for entry in entries:
@@ -593,7 +794,14 @@ def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> d
             if not tensors:
                 raise InventoryError(f"local GGUF blob has no tensors: {path}")
             shards.extend(
-                _shard_runs(name, architecture, source_label, digest, tensors)
+                _shard_runs(
+                    name,
+                    architecture,
+                    source_label,
+                    digest,
+                    tensors,
+                    expert_count=_expert_count(info, architecture),
+                )
             )
         aliases = tuple(sorted(item["name"] for item in group if item["name"] != name))
         manifests.append(
@@ -628,6 +836,16 @@ def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> d
     }
 
 
+def _merge_models(existing: Path, models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace same-name entries without dropping models already in the inventory."""
+    if not existing.is_file():
+        return models
+    raw = yaml.safe_load(existing.read_text(encoding="utf-8")) or {}
+    names = {str(model["name"]) for model in models}
+    kept = [item for item in (raw.get("models") or []) if item.get("name") not in names]
+    return kept + models
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
@@ -635,17 +853,39 @@ def main(argv: list[str] | None = None) -> int:
         "--models-root", type=Path, default=Path(os.environ.get("OLLAMA_MODELS", ""))
     )
     parser.add_argument("--context", type=int, default=4096)
+    parser.add_argument(
+        "--gguf",
+        type=Path,
+        nargs="+",
+        help="inventory local GGUF file(s) instead of asking a running Ollama",
+    )
+    parser.add_argument("--name", help="model name to record a --gguf inventory under")
+    parser.add_argument(
+        "--quantization", help="quantization label to record for a --gguf inventory"
+    )
     parser.add_argument("--output", type=Path, default=Path("config/shard_manifest.yaml"))
     args = parser.parse_args(argv)
     if args.context < 1:
         parser.error("--context must be positive")
-    if not args.models_root.is_dir():
+    if args.gguf:
+        if not args.name:
+            parser.error("--name is required with --gguf")
+    elif not args.models_root.is_dir():
         parser.error("Ollama model root is unavailable; pass --models-root")
     try:
-        manifest = build_manifest(args.ollama_url, args.models_root, args.context)
+        if args.gguf:
+            manifest = build_manifest_from_gguf(
+                args.gguf,
+                name=args.name,
+                context_tokens=args.context,
+                quantization=args.quantization,
+            )
+        else:
+            manifest = build_manifest(args.ollama_url, args.models_root, args.context)
     except (InventoryError, OSError, ValueError, KeyError) as exc:
         parser.exit(1, f"inventory: {exc}\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    manifest["models"] = _merge_models(args.output, manifest["models"])
     args.output.write_text(
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )

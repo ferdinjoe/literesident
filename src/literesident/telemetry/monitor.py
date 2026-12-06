@@ -92,8 +92,13 @@ class GenerationMonitor:
 
     def apply(self, stats: GenerationStats) -> None:
         final = self._final or self._baseline
-        stats.backend_rss_gb = final.backend_rss_gb if final is not None else None
-        stats.peak_backend_rss_gb = self._peak_backend_rss_gb
+        sampled_rss = final.backend_rss_gb if final and final.backend_process_count else None
+        stats.backend_rss_gb = (
+            sampled_rss if sampled_rss is not None else stats.backend_rss_gb or 0.0
+        )
+        stats.peak_backend_rss_gb = max(
+            self._peak_backend_rss_gb, stats.peak_backend_rss_gb or 0.0
+        )
         stats.system_available_before_gb = (
             self._baseline.available_gb if self._baseline is not None else None
         )

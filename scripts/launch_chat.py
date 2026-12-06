@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -13,6 +14,54 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+#: Only what the browser fetches by itself while painting the page. A missing download link is a
+#: dead button, not a blank UI, so anchors stay out of this set.
+LOADING_ASSET = re.compile(
+    r"""<(?:script\b[^>]*?\bsrc|link\b[^>]*?\brel=["']?stylesheet["']?[^>]*?\bhref)"""
+    r"""\s*=\s*["'](?P<path>/[^"'?#]+)["']""",
+    re.IGNORECASE,
+)
+
+
+def page_asset_paths(html: str) -> list[str]:
+    """Root-relative paths the served page loads, in reference order, without repeats."""
+    seen: list[str] = []
+    for match in LOADING_ASSET.finditer(html):
+        path = match.group("path")
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def _get(url: str, timeout: float = 1.5) -> tuple[int, str]:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        return response.status, response.read().decode("utf-8", "replace")
+
+
+def broken_assets(port: int) -> list[str]:
+    """Assets the page on ``port`` asks for but that server does not deliver.
+
+    A server started before the UI gained a file still serves the new page from the working tree,
+    because ``/`` reads it per request. The browser then gets HTML with no script and no
+    stylesheet, which looks like a blank interface rather than a version mismatch.
+    """
+    try:
+        status, html = _get(f"http://127.0.0.1:{port}/")
+    except (OSError, urllib.error.URLError):
+        return []
+    if status != 200:
+        return []
+    broken: list[str] = []
+    for path in page_asset_paths(html):
+        try:
+            asset_status, _ = _get(f"http://127.0.0.1:{port}{path}")
+        except (OSError, urllib.error.URLError, ValueError):
+            broken.append(path)
+            continue
+        if asset_status != 200:
+            broken.append(path)
+    return broken
 
 
 def probe(port: int) -> bool:
@@ -52,6 +101,23 @@ def main() -> int:
     url = f"http://127.0.0.1:{args.port}/"
 
     if probe(args.port):
+        missing = broken_assets(args.port)
+        if missing:
+            binary = "literesident.exe" if os.name == "nt" else "literesident"
+            keep = (
+                f"{ROOT / '.venv' / 'Scripts' / binary} serve --host 127.0.0.1 "
+                f"--port {args.port + 1}"
+            )
+            print(
+                f"Port {args.port} is held by a LiteResident started before this UI was built, so "
+                f"it cannot serve {', '.join(missing)}. The page would load with no layout and no "
+                "controls.\n"
+                "Stop that server (Ctrl+C in its window) and run this again. Restarting costs no "
+                "model loading time: startup adopts the native runtime already on this machine.\n"
+                f"Or keep it and open this build elsewhere: {keep}",
+                file=sys.stderr,
+            )
+            return 1
         print(f"LiteResident is already running. Opening {url}", flush=True)
         webbrowser.open(url)
         return 0

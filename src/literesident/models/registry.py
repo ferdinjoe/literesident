@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from literesident.config import BackendName
+from literesident.config import BackendName, is_provider_backend
 
 
 class RegistryError(Exception):
@@ -32,6 +32,7 @@ class EstimateSource(StrEnum):
     MEASURED = "measured"  # observed peak backend RAM on this machine
     CONFIGURED = "configured"  # a deliberate value typed by hand
     DISK_SIZE = "disk_size"  # on-disk size x hardware.ram_estimate_overhead
+    REMOTE = "remote"  # a cloud provider runs it, so this machine reserves nothing
     UNKNOWN = "unknown"  # no figure available
 
 
@@ -51,7 +52,13 @@ class ModelSpec(BaseModel):
     top_k: int | None = Field(None, ge=1)
     max_tokens: int | None = Field(None, ge=1)
     thinking: bool | None = None
+    cpu_threads: int | None = Field(None, ge=1)
     notes: str | None = None
+
+    @property
+    def runs_remotely(self) -> bool:
+        """True when this entry is served by a cloud provider rather than this machine."""
+        return self.backend is not None and is_provider_backend(self.backend)
 
 
 def normalize_model_name(name: str) -> str:
@@ -66,10 +73,17 @@ def same_model_name(left: str, right: str) -> bool:
     return left == right or normalize_model_name(left) == normalize_model_name(right)
 
 
+def _index_key(name: str, spec: ModelSpec | None = None) -> str:
+    """Local names get the implicit ``:latest`` tag; provider ids are used exactly."""
+    stripped = name.strip()
+    return stripped if spec is not None and spec.runs_remotely else normalize_model_name(stripped)
+
+
 class ModelRegistry:
     def __init__(self, specs: Mapping[str, ModelSpec]):
-        # Indexed by normalised name so "qwen3.5:4b" and "phi4-mini" resolve alike.
-        self._specs = {normalize_model_name(name): spec for name, spec in specs.items()}
+        # Indexed by normalised name so "qwen3.5:4b" and "phi4-mini" resolve alike, while a
+        # provider model id such as "gpt-4o-mini" keeps the exact spelling its vendor wants.
+        self._specs = {_index_key(name, spec): spec for name, spec in specs.items()}
 
     @classmethod
     def empty(cls) -> "ModelRegistry":
@@ -101,10 +115,23 @@ class ModelRegistry:
                 location = ".".join(str(part) for part in error["loc"])
                 lines.append(f"  {location}: {error['msg']}")
             raise RegistryError("\n".join(lines)) from exc
+        for spec in specs.values():
+            if spec.backend is None or spec.runs_remotely:
+                continue
+            if spec.backend != "llama_cpp_sharded":
+                raise RegistryError(
+                    f"{path}: model {spec.name!r} must use backend 'llama_cpp_sharded' for "
+                    "local inference, or the name of a configured cloud provider; whole-model "
+                    "inference is not a LiteResident runtime"
+                )
         return cls(specs)
 
     def get(self, name: str) -> ModelSpec | None:
-        return self._specs.get(normalize_model_name(name))
+        stripped = name.strip()
+        spec = self._specs.get(stripped)
+        if spec is not None:
+            return spec
+        return self._specs.get(normalize_model_name(stripped))
 
     def names(self) -> list[str]:
         return sorted(spec.name for spec in self._specs.values())

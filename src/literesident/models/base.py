@@ -47,6 +47,7 @@ class GenerationRequest(BaseModel):
     num_thread: int | None = Field(None, ge=1)
     keep_alive: str | None = None
     thinking: bool = False
+    seed: int | None = Field(None, ge=0)
 
     def messages(self) -> list[ChatMessage]:
         """The full prompt as an ordered chat transcript."""
@@ -77,6 +78,7 @@ class GenerationStats(BaseModel):
     total_latency_s: float = 0.0
     tokens_per_second: float | None = None
     backend_tokens_per_second: float | None = None
+    prompt_tokens_per_second: float | None = None
     load_latency_s: float | None = None
     backend_rss_gb: float | None = None
     peak_backend_rss_gb: float | None = None
@@ -125,6 +127,7 @@ class LoadedModel(BaseModel):
 
     name: str
     size_gb: float | None = None
+    private_size_gb: float | None = None
 
 
 class InferenceBackend(Protocol):
@@ -174,6 +177,19 @@ class BackendHTTPError(BackendError):
         super().__init__(f"backend returned HTTP {status_code}: {self.detail}")
 
 
+class ProviderHTTPError(BackendHTTPError):
+    """A cloud provider's error status, phrased as something the user can act on.
+
+    ``detail`` still carries the provider's own body so the context-overflow recovery can
+    read it; only the displayed message is replaced.
+    """
+
+    def __init__(self, status_code: int, detail: str, *, advice: str):
+        super().__init__(status_code, detail)
+        self.advice = advice
+        self.args = (advice,)
+
+
 def gb_from_bytes(count: int | float | None) -> float | None:
     return None if count is None else count / BYTES_PER_GB
 
@@ -186,6 +202,7 @@ def measure_stream(
     completion_tokens: int | None,
     fallback_completion_tokens: int,
     backend_tokens_per_second: float | None = None,
+    prompt_tokens_per_second: float | None = None,
     load_latency_s: float | None = None,
     started: float,
     first_token_at: float | None,
@@ -214,5 +231,6 @@ def measure_stream(
             else None
         ),
         backend_tokens_per_second=backend_tokens_per_second,
+        prompt_tokens_per_second=prompt_tokens_per_second,
         load_latency_s=load_latency_s,
     )

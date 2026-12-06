@@ -2,11 +2,20 @@
 
 ## Status and safety boundary
 
-This is a simulation-first subsystem. It does not download models, change Windows or Ollama settings, or claim that Ollama can execute individual transformer layers or MoE experts. Existing whole-model inference remains the default.
+LiteResident now has two separate sharding subsystems:
 
-The installed inventory contains 14 Ollama entries grouped into 13 unique source manifests. Their GGUF metadata reports dense transformer blocks and no expert tensors. The manifest therefore creates 566 validated, byte-addressed dense-layer shards covering 81,284,444,224 bytes and leaves real MoE expert lists empty. Hypothetical experts used by the simulator are explicitly marked `synthetic`.
+- **Native dense-layer streaming is the real chat path.** A pinned llama.cpp patch maps a resident core GGUF and streams whole dense-layer GGUF sidecars through a bounded Windows mmap window. Every registered model uses this path, with no whole-model fallback. Settings and registry validation reject whole-model backend selections and fallback overrides.
+- **`ModelShardManager` remains a simulation/inventory subsystem.** It does not download models, change Windows or Ollama settings, or claim real MoE expert routing. Its hypothetical expert, adapter, and index workloads are explicitly synthetic.
 
-Inventory regeneration on 2026-11-27 preserved every installed name and every previously measured shard byte. The range count changed from 701 to 566 because vision/audio blocks are now grouped by modality rather than incorrectly split by their internal block numbers.
+The native path does not execute individual MoE experts. It streams whole dense transformer-layer groups, and a layer group may contain fused expert tensors. The installed inventory contains 16 names grouped into 15 unique source manifests covering 883 validated, byte-addressed shards and 109,819,243,072 bytes. Of those, 83 shards are measured `moe_expert` ranges and all 83 belong to `qwen4-35b-a3b-cpu`: its GGUF header declares `expert_count = 256`, so each expert shard records the declared 256-id range instead of a guessed row count. Every other installed model still reports dense blocks only, and hypothetical experts used by the simulator remain explicitly marked `synthetic`.
+
+Because Qwen4's routed experts are fused into one tensor per projection per layer, the native lease unit for that model is still a whole layer shard (238-464 MiB) that carries all 256 experts inside it. Selecting a single expert without page-ing the surrounding fused tensor is **not implemented**. The inventory does separate the byte ranges so that the RAM ledger, the simulation, and `/v1/shards/status` can report expert bytes honestly.
+
+Qwen4 also ships a 10.73 GiB (11,520,258,048-byte) `per_layer_token_embd.weight` table that llama.cpp reads lazily (`TENSOR_READ_LAZY`). The inventory breaks a core run at that tensor's boundary, so the embedding tables stay `resident` while the lazy table is its own evictable `stream` run rather than being pinned.
+
+Inventory regeneration on 2026-11-27 preserved every installed name and every previously measured shard byte. The range count changed from 701 to 566 because vision/audio blocks are now grouped by modality rather than incorrectly split by their internal block numbers. The 2026-12-06 Qwen4 entry was produced by the `--gguf` route below, which inventories a local GGUF file directly and merges into the manifest without touching the Ollama store.
+
+On 2026-11-28, runtime sidecars were generated for all ten registered profiles and every profile passed a strict native dense-layer smoke test. Resident-level switching, serialization, unload, RAM refusal, the live Qwen3.8 integration test, and fresh browser/API checks also passed. The detailed native matrix and its limitations are recorded below. On 2026-12-06 the twelfth profile, `qwen4-35b-a3b-cpu`, passed the same native handshake, and the mmap window grew to 11,264 MiB to stop that model's 10.46 GiB stream from thrashing (see the measured result below).
 
 ## Goals
 
@@ -22,23 +31,27 @@ Inventory regeneration on 2026-11-27 preserved every installed name and every pr
 
 - Training or fine-tuning any model.
 - Loading the Qwen3.8 2.4T model.
-- Claiming real expert routing from Ollama, which exposes only aggregate generation statistics.
-- Replacing the existing backend protocol before a real layer/expert executor exists.
+- Claiming real expert routing from the inventory manager or Ollama, which exposes only aggregate generation statistics.
+- Treating dense-layer streaming as per-expert/MoE streaming.
 - Treating file size as mmap RSS or simulated capability as measured model quality.
 
 ## Architecture
 
 ```text
+Registered model -> ResidentModel -> ShardedLlamaCppBackend
+                                      |-> managed CPU llama-server
+                                      |-> core GGUF + dense-layer sidecars
+                                      |-> native mmap window + /shards/status
+                                      `-> RAM guard + complete-stream validation
+
 manifest.yaml -> ShardCatalog -> ModelShardManager
                                   |-> RAM ledger / admission
                                   |-> SSD or mmap storage
                                   |-> LRU + task-affinity cache
                                   |-> async prefetch planner
-                                  |-> telemetry snapshot
+                                  `-> synthetic telemetry snapshot
 
-request/router -> ShardRequestPlan -> executor boundary
-                                      |-> WholeModelExecutor (real Ollama)
-                                      `-> SimulationExecutor (hypothetical trace)
+request/router -> ShardRequestPlan -> SimulationExecutor (hypothetical trace)
 ```
 
 ### Manifest contract
@@ -108,9 +121,154 @@ Prefetch has a byte ceiling and deadline. It never pins a shard, never evicts an
 
 Snapshots contain no prompt text. Simulation records carry `hypothetical: true`, a seed, and prompt hashes.
 
+## Native dense-layer runtime
+
+`ShardedLlamaCppBackend` owns one CPU-only `llama-server.exe` at a time. Requests are serialized end-to-end, so a model cannot switch underneath an active generation. The executable is built from `native/llama-cpp-sharding.patch` at commit `115deee8ecfbbacb1ab8a6137b62aac1f2f0724d`.
+
+The generator uses the patched `llama-gguf-split` tool to create:
+
+- one core GGUF containing non-block tensors and embedded chat-template metadata;
+- one whole-file sidecar per dense `blk.N.*` layer group;
+- 64 KiB padding on every stream shard so its file size exactly matches the reserved Windows view;
+- a sidecar manifest with source digest, pinned splitter commit, file sizes, SHA-256 values, layer ranges, excluded tensor prefixes, and the maximum layers per sidecar.
+- an optional packaged Jinja template plus its SHA-256 when the source GGUF has no suitable embedded template.
+
+Qwen3.5-family text artifacts exclude `v.*` and `mtp.*` because the pinned text runtime does not implement the vision tower and disables MTP for this artifact. Gemma 4 E4B text artifacts exclude `a.*`, `v.*`, and `mm.*` because the pinned text runtime loads the 720 language tensors rather than the audio, vision, and multimodal-projector tensors. Its installed GGUF has no embedded chat template, so generation copies the packaged official [Google Gemma 4 canonical template](https://huggingface.co/google/gemma-4-E4B-it/raw/main/chat_template.jinja) into the artifact directory and passes it through `--chat-template-file`. The template has SHA-256 `0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5`; reuse and runtime admission both verify those bytes. The source blob is not modified, and the exclusion policy and template identity are recorded for provenance and cache invalidation.
+
+The native server reserves stable virtual-address placeholders. `MapViewOfFile3(..., MEM_REPLACE_PLACEHOLDER, PAGE_READONLY, ...)` maps a whole sidecar at its fixed base; `UnmapViewOfFile2(..., MEM_PRESERVE_PLACEHOLDER)` returns it to a placeholder. CPU graph workers keep a persistent lease for the current shard set, so consecutive nodes reuse mappings without another registry lock or callback. Only thread 0 applies mapping changes, and an extra synchronization barrier is required only when the non-empty mapped-shard set changes. Region lookup uses binary search over the sorted registry. RMS_NORM+MUL fusion remains enabled: the lease covers both fused nodes before either executes. Leases are released after the final graph barrier, including failure paths. A global byte-bounded LRU window evicts inactive mapped shards.
+
+Metadata-only model probes use `no_alloc=true` and `LLAMA_LOAD_MODE_NONE`. The loader and mmap guards explicitly permit those probes, skip stream-region initialization for them, and avoid the mmap host-pointer branch because no tensor storage is allocated. This keeps startup memory fitting from requiring a second full sharded load.
+
+Startup requires all of the following:
+
+```text
+capability == windows-native-layer-stream-v1
+runtime_attached == true
+stream_shards == manifest stream-shard count
+stream_bytes == sum of manifest stream-shard sizes
+window_bytes == configured mmap window
+mapped_bytes <= window_bytes
+peak_mapped_bytes <= window_bytes
+failures == 0
+native model_path == selected sidecar core path
+```
+
+A terminal completion additionally requires `maps > 0` and `peak_mapped_bytes > 0`. Native activation rejects disabled mmap, preflights every sidecar against the window, and rolls back all activated regions if any registration fails. Worker abort uses the next node index so every thread reaches the barrier after a shard-acquisition failure. Capability is advertised only while regions are active, router processes do not expose instance-local shard status, and final deactivation clears model identity.
+
+Native telemetry includes hits, misses, map/unmap/eviction counts, mapped and peak mapped bytes, resident core/boundary bytes, total stream bytes, process working set, peak working set, private working set, and model identity. Missing status makes loaded-model inventory unavailable and fails admission closed. Only processes started and owned by the backend are terminated.
+
+The separate Python manager may be enabled for inventory/simulation telemetry, but it is not consulted to execute native chat.
+
+## Qwen4-35B-A3B import
+
+`qwen4-35b-a3b-cpu` is the first MoE artifact in the registry. It came from the two-part
+`UD-IQ2_XXS` split in `unsloth/Qwen4-35B-A3B-GGUF`, merged locally with the patched
+`llama-gguf-split --merge` into one 23,396,782,240-byte GGUF (SHA-256
+`70ea5163251383104e2010cfbc793bbf0fd6ab0a27df834a2925f9472109c346`), and inventoried through
+`scripts/inventory_shards.py --gguf`, which leaves the Ollama store untouched. The merged file
+reports 912 tensors, 41 blocks, 256 routed experts with 8 active per token, 30 recurrent and 11
+full-attention layers, and no `general.parameter_count`; the inventory therefore derives
+`parameter_count` 56,376,690,560 from the tensor element sums rather than trusting metadata.
+
+Two things about that layout change the shard contract:
+
+- **The per-layer embedding table is not core.** `per_layer_token_embd.weight` is 11,520,258,048
+  bytes read lazily, and it sits physically between ordinary core tensors in the merged file.
+  `scripts/inventory_shards.py` now ends a pinned core run at a lazily-read tensor, so
+  `token_embd` and `output` stay resident and the 10.7 GiB table becomes streamable instead of
+  dragging gigabytes of resident weight beside it. Without that rule the merged file pinned an
+  11.6 GiB "core" that no 32 GB machine could admit.
+- **Experts are fused, so a lease unit is a whole layer.** `blk.N.ffn_*_exs` carries all 256
+  experts in one tensor, so each streamed layer shard is 238-464 MiB and single-expert leasing is
+  not implemented. Runtime shards are one 11.34 GiB core plus 41 stream shards totalling 10.46
+  GiB; only per-shard size is contract-validated, so the configured window has to exceed that total
+  or the LRU cycles the stream on every token.
+
+The pinned checkout was the one gap that blocked loading. llama.cpp `115deee` knows the
+`qwen4exp` architecture, its tensors and its Vulkan kernels, but its pre-tokenizer table stops at
+`LLAMA_VOCAB_PRE_TYPE_QWEN35`, so the model's `tokenizer.ggml.pre = "qwen4"` failed with
+`unknown pre-tokenizer type: 'qwen4'`. `native/llama-cpp-sharding.patch` accepts `"qwen4"` in the
+`"qwen35"` branch instead of rewriting model metadata. That mapping is evidence-based, not a guess:
+the official `Qwen/Qwen4-35B-A3B` `tokenizer_config.json` declares a `pretokenize_regex` whose
+value is byte-identical to the Qwen3.5 expression in `src/llama-vocab.cpp`, so the same split rules
+apply. Editing the 23.4 GB GGUF was rejected because it would shift the 64 KiB-aligned data section
+and modify a model file the project promises to leave untouched.
+
+### Measured result — 2026-12-06
+
+Under the previous 9,216 MiB window the load succeeded but decode measured **0.88 tokens/s** at
+16 threads, with a 69.4 s cold load. Holding the whole 10.46 GiB stream mapped (window 11,264 MiB)
+raised that to **4.21 tokens/s**, and pinning 10 threads rather than the global 16 raised it again to
+**5.62 tokens/s** — the model is memory-bandwidth bound, so extra cores cost throughput (12 threads:
+5.17, 16: 4.21, 20: 3.51). Through the running app a 210-token prompt produced 64 tokens at
+4.62 tokens/s with a 7.79 GiB peak working set, and `/v1/shards/status` reported 41 stream shards,
+11,226,972,160 stream bytes, 10,740,170,752 mapped, 40 misses, 40 maps, zero evictions, zero
+failures. Peak working set across four measured runs was 8.05 GiB at 4,096 tokens, recorded as
+9.0 GiB at the time; the 32,768-token profile now records 11.0 GiB (the context change below).
+
+5.6 tokens/s is usable for an occasional long-form answer, not for interactive chat; `qwen38-27b-cpu`
+remains the default and the profile's 512-token answer budget costs about 90 seconds. Closing the
+remaining gap needs expert-level leasing inside `blk.N.ffn_*_exps` in llama.cpp itself, which this
+project does not have.
+
+### Context widening — 2026-12-06
+
+The profile originally used the project-wide 4,096-token window, and a client prompt the estimator
+scored at 4,588 tokens came back `400 context_overflow` before reaching the backend. `ModelSpec`
+already carried a per-profile `context_tokens`, so only `qwen4-35b-a3b-cpu` was widened to
+**32,768**; every other profile still resolves to 4,096, and the global `resident_model.context_tokens`
+does not change. KV costs 83,968 bytes per token, so 32,768 tokens adds 2.24 GiB of KV over the
+4,096-token measurement; the profile now records `estimated_ram_gb: 11.0` (8.05 GiB measured peak plus
+that growth, rounded up), still inside the 20 GiB budget with `min_free_after_load_gb` at 2.
+
+Verified after a clean restart rather than by re-reading the config: `llama-server` spawned with
+`--ctx-size 32768`, `/slots` reported `n_ctx = 32768`, and a request carrying **4,997 real prompt
+tokens** returned HTTP 200 with `finish_reason: length`. The run measured 26.9 prompt tokens/s,
+186.5 s to first token, a 3.7 s load, a 9.34 GiB peak working set, and `/v1/shards/status` still
+reported `evictions=0, failures=0`. A 1,153-token probe measured 21.4 prompt tokens/s.
+
+Prefill, not policy, is now the constraint, and it is not thread-limited: a manual backend started
+with `--threads-batch 20` reached 22.2 prompt tokens/s against 21.4 with the default batch threads, a
+4% difference inside run-to-run noise, so `--threads-batch` was not added to the spawn arguments.
+Budget roughly three minutes of prompt processing per 5,000 prompt tokens; a 32,768-token prompt
+would therefore take about twenty minutes before its first token. The window removes the refusal; it
+does not make long prompts interactive.
+
+## Native runtime verification — 2026-11-28
+
+Each registered profile generated a core plus dense-layer sidecars and completed a final successful native smoke run with a short prompt, 4,096 context, 16 CPU threads, and a 512 MiB global mmap window. Every accepted run required nonempty text, positive backend completion-token count, exactly one final completion event, `FinishReason.STOP`, backend token counts, exact capability and manifest shard/byte totals, the configured window, zero native failures, positive map/unmap counts, bounded peak mapped bytes, exact core-model identity, and clean shutdown.
+
+| Model ID | Load s | Stream shards | Stream bytes | Peak mapped bytes | Maps / unmaps | Completion tokens | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `qwen38-27b-cpu` | 242.13 | 65 | 8,807,383,040 | 535,035,904 | 512 / 509 | 6 | 2.594 GB |
+| `qwen2.5-coder:14b` | 236.20 | 48 | 7,906,983,936 | 523,567,104 | 336 / 333 | 6 | 12.015 GB |
+| `qwen2.5-coder:7b` | 121.88 | 28 | 3,924,426,752 | 447,479,808 | 196 / 193 | 6 | 5.897 GB |
+| `qwen3:14b` | 241.63 | 40 | 8,195,932,160 | 432,799,744 | 280 / 278 | 6 | 11.839 GB |
+| `qwen2.5:14b` | 234.55 | 48 | 7,906,918,400 | 523,567,104 | 336 / 333 | 6 | 12.015 GB |
+| `mistral:7b` | 113.87 | 32 | 4,188,012,544 | 523,501,568 | 3,104 / 3,101 | 96 | 6.277 GB |
+| `gemma4:e4b` | 4.14 | 42 | 2,402,156,544 | 536,870,912 | 378 / 369 | 6 | 3.699 GB |
+| `phi4-mini:latest` | 66.07 | 32 | 1,980,760,064 | 521,142,272 | 224 / 216 | 6 | 2.527 GB |
+| `qwen3.5:4b` | 57.67 | 32 | 2,115,764,224 | 535,035,904 | 256 / 249 | 6 | 3.447 GB |
+| `mashriram/sarvam-1:latest` | 41.48 | 28 | 1,353,318,400 | 534,839,296 | 336 / 325 | 11 | 2.023 GB |
+
+All ten runs reported `capability=windows-native-layer-stream-v1`, `runtime_attached=true`, and `failures=0`. Mistral first reached a 16-token answer limit; the successful rerun used 128 tokens and produced an irrelevant but complete blockchain explanation. Gemma's answer began with a literal `<|turn>model` marker, and Sarvam's answer contained a literal `</s>` token; both completed normally. Qwen3.8's six-token run included a 242.13-second cold load and severe per-token streaming overhead, so its 0.31 tokens/s is not a general throughput benchmark.
+
+These results establish native runtime compatibility, not comparative answer quality, warm-start latency, or long-context performance. Mapped bytes describe the bounded sidecar window, while process RSS also includes the resident core, runtime, KV cache, and other process memory. None of these short runs justifies lowering the configured RAM projections.
+
+Additional live checks passed:
+
+- The resident registry exposed exactly the ten registered profiles.
+- A Qwen3.5-to-Phi-4 Mini switch replaced the owned native process and removed the old PID.
+- Concurrent requests entered the backend only after the preceding completion.
+- Unload removed the active model and returned `runtime_attached=false`, `capability=null`, and an empty loaded inventory.
+- A deliberately reduced 0.01 GB budget rejected a 3.8 GB projection without spawning a native process.
+- The opt-in live Qwen3.8 integration test generated a complete nonempty answer through `llama_cpp_sharded` and closed cleanly.
+- A fresh browser session listed all ten models, streamed `Native sharding works.`, switched from Qwen3.5 to Phi-4 Mini, and unloaded to detached status.
+- At 390×844 and 1280×800, document/body widths matched the viewport with no horizontal overflow; the composer and disclaimer remained inside the viewport. The native-status pill was visible at desktop width and intentionally hidden at phone width.
+
 ## Simulation mode
 
-The default simulation target is the installed `qwen3.5:4b` GGUF, selected because it is the smallest practical installed model. A live-small run may use it for a real whole-model baseline. Expert, adapter, and index selections in simulation are deterministic synthetic overlays; they are not observed MoE routes.
+The default simulation target is the installed `qwen3.5:4b` GGUF, selected because it is the smallest practical installed model. A live-small run may use an external whole-model backend for a separate baseline trace. Expert, adapter, and index selections in simulation are deterministic synthetic overlays; they are not observed MoE routes.
 
 The simulator exercises real manager code, real file reads, real mmap behavior, cancellation, admission, cache eviction, and prefetch. Synthetic shard files are small and temporary. Model metadata and RAM projections come from the verified manifest.
 
@@ -168,18 +326,25 @@ Simulation may report a projected capability-per-GiB result under a baseline-qua
 
 ## Reproduce
 
-From the repository root in PowerShell, with Ollama running and `OLLAMA_MODELS` set:
+From the repository root in PowerShell, with `OLLAMA_MODELS` pointed at an installed blob store:
 
 ```powershell
 # Read-only inventory of installed models; downloads nothing.
 .\.venv\Scripts\python.exe scripts\inventory_shards.py --context 4096
+
+# Inventory one local GGUF that Ollama does not know about. A split download must be
+# merged first (llama-gguf-split --merge); the new entry is merged into the existing
+# manifest file and every other model entry is preserved.
+.\.venv\Scripts\python.exe scripts\inventory_shards.py --context 4096 `
+  --gguf D:\AI\models\gguf\qwen4-35b-a3b\Qwen4-35B-A3B-UD-IQ2_XXS.gguf `
+  --name qwen4-35b-a3b-cpu --quantization UD-IQ2_XXS
 
 # Default qwen3.5:4b metadata with a real temporary synthetic file corpus.
 .\.venv\Scripts\python.exe scripts\benchmark_shards.py `
   --repeats 20 --context 64 --seed 7 --max-p95-ms 30000 `
   --output .scratch/benchmark-default.json
 
-# Same five strategies for all 13 unique installed source manifests.
+# Same five strategies for all 15 unique installed source manifests.
 .\.venv\Scripts\python.exe scripts\benchmark_shards.py --all-models `
   --repeats 20 --context 64 --seed 7 --max-p95-ms 30000 `
   --output .scratch/benchmark-all-models.json
@@ -196,7 +361,7 @@ The read-only status endpoint is available with sharding either disabled or enab
 curl.exe http://127.0.0.1:8000/v1/shards/status
 ```
 
-`--live-small` is a separate opt-in Ollama trace. It was **not run** for these results. Enabling sharding attaches the manager and status telemetry but does not attach it to chat generation; `runtime_attached` remains false.
+`--live-small` is a separate opt-in whole-model baseline trace and is not part of the native chat path. Enabling the Python manager attaches its inventory and simulation telemetry but does not attach it to chat generation. The status endpoint's `runtime_attached` field describes the native executor, not the synthetic manager.
 
 ## Measured simulation results — 2026-11-27
 
@@ -232,11 +397,11 @@ The all-model run covered all 14 installed names through 13 unique manifests. Ev
 | `qwen2.5vl:3b` | 79.65 | 0.005127 | 2.0238x |
 | `qwen2.5:14b` | 79.71 | 0.014648 | 1.3583x |
 
-Local traces are written to `.scratch/benchmark-default.json` and `.scratch/benchmark-all-models.json`; `.scratch/` is ignored by Git and is not part of the repository. Verification passed **213 tests**, with one opt-in live-backend test skipped; the sharding and inventory subset passed **93 tests**, and Ruff passed across `src`, `scripts`, and `tests`.
+Local traces are written to `.scratch/benchmark-default.json` and `.scratch/benchmark-all-models.json`; `.scratch/` is ignored by Git and is not part of the repository. Final verification on 2026-11-28 passed **270 tests**, with one opt-in live-backend test skipped; the focused sharding, inventory, generator, backend, and registry subset passed **141 tests**. Ruff passed across `src`, `scripts`, and `tests`, the native checkout passed `git diff --check`, and the live Qwen3.8 integration test passed separately.
 
 ## Implementation plan
 
-All four increments below were completed and verified on 2026-11-27. Real layer/expert execution remains outside this subsystem until an executor exposes routing.
+All four increments below were completed and verified on 2026-11-27. Native dense-layer execution was subsequently implemented, hardened, and verified for every registered model on 2026-11-28; real per-expert execution remains outside both subsystems.
 
 1. **Contracts and inventory**
    - Add Pydantic manifest, KV, telemetry, and snapshot models.
@@ -257,7 +422,8 @@ All four increments below were completed and verified on 2026-11-27. Real layer/
 
 ## Risks and mitigations
 
-- **Ollama cannot execute shards:** keep real execution behind `WholeModelExecutor`; label simulation explicitly.
+- **Unowned or stale native processes:** require exact model identity and native status; terminate only backend-owned processes.
+- **Missing or modified chat templates:** package canonical assets, record their hashes, verify them during reuse and admission, and pass them explicitly to the native server.
 - **Hybrid KV estimates:** use conservative upper bounds and require measured provenance before tightening.
 - **mmap RSS differs from file size:** account observed resident bytes where available and keep synthetic mmap tests deterministic.
 - **SSD/page-cache warmth:** separate cold and warm runs and report bytes read.

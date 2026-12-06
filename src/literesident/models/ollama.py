@@ -24,7 +24,14 @@ from literesident.models.base import (
     StreamEvent,
     measure_stream,
 )
-from literesident.models.http_utils import client_timeout, describe_http_failure, open_client
+from literesident.models.http_utils import (
+    bounded_get,
+    bounded_request,
+    client_timeout,
+    describe_http_failure,
+    open_client,
+    read_error_excerpt,
+)
 
 
 def _optional_int(value: Any) -> int | None:
@@ -45,6 +52,7 @@ def _chat_payload(request: GenerationRequest) -> dict[str, Any]:
         "num_gpu": request.num_gpu,
         "num_thread": request.num_thread,
         "stop": list(request.stop) or None,
+        "seed": request.seed,
     }
     payload: dict[str, Any] = {
         "model": request.model,
@@ -142,7 +150,7 @@ class OllamaBackend:
                     "POST", "/api/chat", json=_chat_payload(request)
                 ) as response:
                     if response.status_code >= 400:
-                        body = (await response.aread()).decode("utf-8", errors="replace")
+                        body = await read_error_excerpt(response)
                         raise BackendHTTPError(
                             response.status_code, _error_detail(response.status_code, body)
                         )
@@ -253,7 +261,7 @@ class OllamaBackend:
                 read_timeout=self._endpoint.first_token_timeout_seconds,
                 transport=self._transport,
             ) as client:
-                response = await client.post("/api/generate", json=payload)
+                response = await bounded_request(client, "POST", "/api/generate", json=payload)
         except httpx.HTTPError as exc:
             raise describe_http_failure(
                 exc,
@@ -269,7 +277,9 @@ class OllamaBackend:
     async def unload_model(self, model_name: str) -> None:
         try:
             async with open_client(self._endpoint, transport=self._transport) as client:
-                response = await client.post(
+                response = await bounded_request(
+                    client,
+                    "POST",
                     "/api/generate",
                     json={"model": model_name, "prompt": "", "keep_alive": 0, "stream": False},
                 )
@@ -287,7 +297,7 @@ class OllamaBackend:
     async def _get(self, path: str) -> httpx.Response:
         try:
             async with open_client(self._endpoint, transport=self._transport) as client:
-                return await client.get(path)
+                return await bounded_get(client, path)
         except httpx.HTTPError as exc:
             raise describe_http_failure(
                 exc,

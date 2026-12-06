@@ -19,8 +19,10 @@ class StatusStorage:
         raise AssertionError("status endpoint must not load shards")
 
 
-def test_sharding_is_disabled_in_default_settings(settings):
+def test_simulation_manager_is_disabled_in_default_settings(settings):
     assert settings.sharding.enabled is False
+    assert settings.resident_model.backend == "llama_cpp_sharded"
+    assert settings.resident_model.fallback_backend is None
     assert settings.sharding.max_p95_latency_s == 30.0
     assert settings.sharding.simulation_model == "qwen3.5:4b"
 
@@ -44,7 +46,7 @@ def test_sharding_budget_cannot_exceed_hardware_budget(tmp_path):
         load_settings(path, environ={})
 
 
-def test_disabled_shard_status_is_read_only(settings, tmp_path):
+def test_native_shard_status_is_read_only_without_simulation_manager(settings, tmp_path):
     settings.paths.logs_dir = tmp_path / "logs"
     settings.paths.indexes_dir = tmp_path / "indexes"
     settings.paths.cache_dir = tmp_path / "cache"
@@ -52,8 +54,12 @@ def test_disabled_shard_status_is_read_only(settings, tmp_path):
     with TestClient(app) as client:
         response = client.get("/v1/shards/status")
     assert response.status_code == 200
-    assert response.json()["enabled"] is False
-    assert response.json()["runtime_attached"] is False
+    body = response.json()
+    assert body["enabled"] is True
+    assert body["runtime_attached"] is False
+    assert body["executor"]["runtime_attached"] is False
+    assert "telemetry" not in body
+    assert "Native llama.cpp layer shards" in body["note"]
 
 
 def test_shard_status_reports_inventory_and_external_ram_without_loading(settings, tmp_path):
@@ -76,9 +82,9 @@ def test_shard_status_reports_inventory_and_external_ram_without_loading(setting
     assert response.status_code == 200
     assert body["enabled"] is True
     assert body["runtime_attached"] is False
-    assert body["manifest_count"] == 13
-    assert len(body["installed_names"]) == 14
-    assert body["shard_count"] == 566
-    assert body["measured_moe_expert_shards"] == 0
+    assert body["manifest_count"] == 15
+    assert len(body["installed_names"]) == 16
+    assert body["shard_count"] == 883
+    assert body["measured_moe_expert_shards"] == 83
     assert body["external_loaded_model_bytes"] == round(1.5 * BYTES_PER_GB)
     assert body["telemetry"]["loads"] == 0

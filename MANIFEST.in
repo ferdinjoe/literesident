@@ -2,10 +2,12 @@ include .env.example
 include .gitattributes
 include .gitignore
 include requirements.txt
+recursive-include native *.patch
 recursive-include capability_packs .gitkeep
 recursive-include config *.yaml
 recursive-include data .gitkeep
 recursive-include docs *.md *.png
+recursive-include examples/rolling_memory *.jsonl *.json
 recursive-include scripts *.py
-recursive-include src/literesident *.html
+recursive-include src/literesident *.html *.jinja
 recursive-include tests *.py
