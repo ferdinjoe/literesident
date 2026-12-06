@@ -6,20 +6,50 @@ import json
 import statistics
 from typing import Any
 
+<<<<<<< HEAD
 from literesident.config import ConfigError, load_settings
 from literesident.models import BackendError, RamBudgetError, ResidentModel
 from literesident.models.registry import ModelRegistry, RegistryError
 from literesident.telemetry import configure_logging
+=======
+from qwencpu.config import ConfigError, Settings, load_settings
+from qwencpu.models import BackendError, RamBudgetError, ResidentModel
+from qwencpu.models.registry import ModelRegistry, RegistryError
+from qwencpu.telemetry import configure_logging
+
+
+def resolve_cpu_threads(
+    args: argparse.Namespace, settings: Settings, registry: ModelRegistry
+) -> int:
+    """Pick the threads a run uses: ``--threads``, then the profile pin, then the global setting.
+
+    ``--threads`` also overwrites the profile pin so the override reaches the backend.
+    """
+    profile = registry.get(settings.resident_model.model_name)
+    if args.threads is not None:
+        settings.hardware.cpu_threads = args.threads
+        if profile is not None:
+            profile.cpu_threads = args.threads
+    if profile is not None and profile.cpu_threads is not None:
+        return profile.cpu_threads
+    return settings.hardware.cpu_threads
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     settings = load_settings()
     if args.model:
         settings.resident_model.model_name = args.model
+<<<<<<< HEAD
     if args.threads is not None:
         settings.hardware.cpu_threads = args.threads
     configure_logging(settings, settings.project_paths.logs_dir)
     registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
+=======
+    configure_logging(settings, settings.project_paths.logs_dir)
+    registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
+    effective_threads = resolve_cpu_threads(args, settings, registry)
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     resident = ResidentModel(settings, registry)
     runs: list[dict[str, Any]] = []
     first_run: dict[str, Any] | None = None
@@ -46,7 +76,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "model": runs[0]["model"] if runs else None,
         "backend": runs[0]["backend"] if runs else None,
+<<<<<<< HEAD
         "cpu_threads": settings.hardware.cpu_threads,
+=======
+        "cpu_threads": effective_threads,
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
         "context_tokens": settings.resident_model.context_tokens,
         "prompt": args.prompt,
         "max_tokens": args.max_tokens,

@@ -17,12 +17,21 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+<<<<<<< HEAD
 from literesident.config import ConfigError, Settings, load_settings
 from literesident.models.base import BackendError, GenerationRequest
 from literesident.models.ollama import OllamaBackend
 from literesident.models.sharding.manager import ModelShardManager, ShardRequestPlan
 from literesident.models.sharding.manifest import ManifestError, ModelManifest, ShardCatalog
 from literesident.models.sharding.simulation import (
+=======
+from qwencpu.config import ConfigError, Settings, load_settings
+from qwencpu.models.base import BackendError, GenerationRequest
+from qwencpu.models.ollama import OllamaBackend
+from qwencpu.models.sharding.manager import ModelShardManager, ShardRequestPlan
+from qwencpu.models.sharding.manifest import ManifestError, ModelManifest, ShardCatalog
+from qwencpu.models.sharding.simulation import (
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     CAPABILITY_CHECKS,
     CAPABILITY_SCOPE,
     DEFAULT_CONTEXT_TOKENS,

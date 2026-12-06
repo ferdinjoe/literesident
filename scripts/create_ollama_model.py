@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 """Create the LiteResident Ollama model from an installed tag or a local GGUF.
+=======
+"""Create the Qwen CPU Ollama model from an installed tag or a local GGUF.
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 The command is a dry run unless ``--apply`` is supplied. No model is downloaded.
 """
@@ -10,7 +14,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+<<<<<<< HEAD
 from literesident.config import DEFAULT_RESIDENT_SYSTEM_PROMPT
+=======
+from qwencpu.config import DEFAULT_RESIDENT_SYSTEM_PROMPT
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 def _command_text(command: list[str]) -> str:
