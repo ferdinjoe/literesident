@@ -1,0 +1,1 @@
+{"timestamp":"2026-12-06T12:55:44.183250Z","day":"2026-12-06","model":"qwen3.5:4b","backend":"llama_cpp_sharded","input_tokens":182,"output_tokens":2,"input_source":"backend","output_source":"backend"}

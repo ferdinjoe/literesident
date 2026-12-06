@@ -1,0 +1,1 @@
+2026-12-06 18:25:44 INFO     qwencpu.telemetry: request=458dc4a0653a4ccda099e14ea88112fb model=qwen3.5:4b backend=llama_cpp_sharded latency=3.110s error=None

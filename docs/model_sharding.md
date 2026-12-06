@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ModelShardManager design and implementation plan
 
 ## Status and safety boundary
@@ -25,10 +26,50 @@ Inventory regeneration on 2026-11-27 preserved every installed name and every pr
 - Claiming real expert routing from Ollama, which exposes only aggregate generation statistics.
 - Replacing the existing backend protocol before a real layer/expert executor exists.
 - Treating file size as mmap RSS or simulated capability as measured model quality.
+=======
+# Native sharding, architecture, and honest limits
+
+## Status and safety boundary
+
+Qwen CPU has two separate sharding subsystems, and they must not be confused:
+
+- **Native dense-layer streaming is the real chat path.** A pinned llama.cpp patch maps a
+  resident core GGUF and streams whole dense-layer GGUF sidecars through a bounded Windows mmap
+  window. Every profile shipped in `config/models.yaml` uses this path. There is no whole-model
+  fallback: `resident_model.fallback_backend` is null and rejected when set, and the resident
+  backend is typed as `llama_cpp_sharded`.
+- **`ModelShardManager` and `SimulationExecutor` are inventory/simulation.** They exercise real
+  admission, mmap, caching, cancellation and telemetry code, but expert, adapter and index
+  workloads are explicitly synthetic. The simulator never answers chat and never claims to have
+  observed MoE routing.
+
+The checked-in inventory (`config/shard_manifest.yaml`) covers the seven Qwen profiles only:
+**7 source manifests, 8 installed names, 562 byte-addressed shards, 69,544,191,424 bytes
+(64.77 GiB)**. Of those, **83 `moe_expert` ranges belong to `qwen4-35b-a3b-cpu`**; its GGUF header
+declares `expert_count = 256`, so each range records the declared 256-id span rather than a
+guessed row count. Every other profile reports dense blocks only. All shard provenance is
+`measured`.
+
+### Frozen native ABI (deliberate exception to the rebrand)
+
+The application surface is named Qwen CPU: package `qwencpu`, console script `qwencpu`,
+environment prefix `QWENCPU_` / `QWENCPU__`. Three identifiers intentionally keep their original
+spelling because they are compiled into the pinned llama.cpp build and into already-generated
+GGUF shards:
+
+- `LLAMA_LITERESIDENT_SHARDING`
+- `LLAMA_LITERESIDENT_SHARD_WINDOW_MIB`
+- the GGUF metadata key `literesident.split.streamable`
+
+Renaming them would break every runtime sidecar on disk and require regenerating tens of
+gigabytes of artifacts. They are an internal binary/file contract, not user configuration; the
+Python spawner sets them, and no user-facing setting exposes them.
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 ## Architecture
 
 ```text
+<<<<<<< HEAD
 manifest.yaml -> ShardCatalog -> ModelShardManager
                                   |-> RAM ledger / admission
                                   |-> SSD or mmap storage
@@ -117,6 +158,164 @@ The simulator exercises real manager code, real file reads, real mmap behavior, 
 `SimulationExecutor.stream` emits one `ShardOutput` for every leased shard in acquisition order, followed by exactly one `SimulationTrace` completion. Each shard output contains its ID, kind, byte count, digest, verification status, and an optional read error; raw shard bytes are never emitted. A digest mismatch or per-shard read exception marks that shard and the final completion incorrect but does not suppress later shard outputs.
 
 `execute` and `run` drain the same stream, invoke an optional live output callback, close the iterator on early exit, and return the final trace only after validating this invariant:
+=======
+config/models.yaml -> ModelRegistry ---> RamGuard (projection + budget + free reserve)
+                                        |
+POST /v1/chat/completions -> ResidentModel -> ShardedLlamaCppBackend
+                                              |-> managed CPU llama-server.exe
+                                              |-> resident core GGUF + dense-layer sidecars
+                                              |-> bounded Windows mmap window
+                                              `-> /v1/shards/status + completion validation
+
+config/shard_manifest.yaml -> ShardCatalog -> ModelShardManager (admission, LRU, prefetch)
+                                           `-> SimulationExecutor (hypothetical trace only)
+```
+
+Adapters live behind one `InferenceBackend` interface: `ShardedLlamaCppBackend` (native),
+`OllamaBackend` (Ollama's native `/api/chat`, used for inventory and as an explicit opt-in
+profile), `OpenAiCompatBackend` (any `/v1` endpoint, including Ollama's OpenAI-compatible shim
+when pointed at `http://127.0.0.1:11434/v1`), plus Anthropic and Gemini adapters. A local registry
+profile may name `ollama` or `llama_cpp` explicitly; nothing falls back to them automatically,
+and the RAM guard still applies to those loads.
+
+## Native contract
+
+**Inventory → runtime shards.** `scripts/inventory_shards.py` reads an installed Ollama blob or,
+with `--gguf`, a local GGUF file that is not in the Ollama store, and records per-tensor byte
+ranges. `scripts/generate_runtime_shards.py` splits the source into one core file plus streamable
+dense-layer sidecars under `data/runtime_shards/<model>/`, recording a per-file SHA-256 in
+`manifest.json`.
+
+**Window and admission.** The backend validates every sidecar against
+`backends.llama_cpp_sharded.shard_window_mib` before activation (the shipped value is 11,264 MiB
+so Qwen4's 10.46 GiB stream fits at once). The patched server reports
+`capability = windows-native-layer-stream-v1`; the backend requires an exact capability match,
+an exact core-model identity, a matching window, and `mapped_bytes <= peak_mapped_bytes <=
+window_bytes`. A terminal completion additionally requires `maps > 0` and
+`peak_mapped_bytes > 0`. Any mismatch fails closed and rolls back activated regions.
+
+**Telemetry.** `/v1/shards/status` reports `runtime_attached`, `capability`, `model_path`,
+`stream_shards`, `stream_bytes`, `mapped_shards`, `mapped_bytes`, `peak_mapped_bytes`,
+`window_bytes`, process working/peak/private working set, `hits`, `misses`, `maps`, `unmaps`,
+`evictions` and `failures`, plus the model identity. Missing status makes loaded-model inventory
+unavailable and fails RAM admission closed. Only processes the backend started (or adopted after
+validating ownership) are terminated.
+
+**No silent fallback and no per-expert routing.** If the native server cannot start, stream fast
+enough, or validate its capability, the request fails; it is never retried as whole-model
+inference. The runtime streams dense layer groups; it does not select individual MoE experts.
+Qwen4's 256 experts are fused inside `blk.N.ffn_*_exps` tensors, so a lease unit is a whole layer
+shard (238-464 MiB) that carries all experts. The inventory separates expert byte ranges for
+honest accounting and simulation, but single-expert leasing inside the fused tensor is **not
+implemented**.
+
+## Qwen4-35B-A3B import
+
+`qwen4-35b-a3b-cpu` is the MoE artifact. It came from the two-part `UD-IQ2_XXS` split in
+`unsloth/Qwen4-35B-A3B-GGUF`, merged locally with the patched `llama-gguf-split --merge` into one
+23,396,782,240-byte GGUF with SHA-256
+`70ea5163251383104e2010cfbc793bbf0fd6ab0a27df834a2925f9472109c346`, and inventoried through the
+`--gguf` route, which leaves the Ollama store untouched. The merged file reports 912 tensors, 41
+blocks, 256 routed experts with 8 active per token, 30 recurrent and 11 full-attention layers, and
+no `general.parameter_count`; the inventory derives `parameter_count` 56,376,690,560 from tensor
+element sums rather than trusting metadata.
+
+Two layout facts shape the contract:
+
+- **The per-layer embedding table is stream, not core.** `per_layer_token_embd.weight` is
+  11,520,258,048 bytes read lazily, physically between core tensors. The inventory ends a pinned
+  core run at a lazily-read tensor, so `token_embd`/`output` stay resident and the 10.7 GiB table
+  streams instead of pinning an 11.6 GiB "core" that no 32 GB machine could admit.
+- **Experts are fused.** Each streamed layer shard is 238-464 MiB and carries all 256 experts.
+  Runtime artifacts are one 11.34 GiB core plus 41 stream shards totalling 10.46 GiB, so the
+  window must exceed that total or the LRU cycles the stream on every token.
+
+The pinned checkout was the loading gap: llama.cpp `115deee` knows `qwen4exp` tensors but its
+pre-tokenizer table stops at `LLAMA_VOCAB_PRE_TYPE_QWEN35`, so `tokenizer.ggml.pre = "qwen4"`
+failed with `unknown pre-tokenizer type: 'qwen4'`. The patch accepts `"qwen4"` in the `"qwen35"`
+branch rather than rewriting model metadata; the official `Qwen/Qwen4-35B-A3B`
+`tokenizer_config.json` declares a `pretokenize_regex` byte-identical to the Qwen3.5 expression in
+`src/llama-vocab.cpp`, so the split rules genuinely match. Editing the 23.4 GB GGUF was rejected:
+it would shift the 64 KiB-aligned data section and modify a file the project leaves untouched.
+
+### Measured result — 2026-12-06
+
+Under the previous 9,216 MiB window the load succeeded but decode measured **0.88 tokens/s** at
+16 threads, with a 69.4 s cold load. Holding the whole 10.46 GiB stream mapped (window 11,264 MiB)
+raised that to **4.21 tokens/s**, and pinning 10 threads raised it to **5.62 tokens/s** — the model
+is memory-bandwidth bound (12 threads: 5.17, 16: 4.21, 20: 3.51). Through the running app a
+210-token prompt produced 64 tokens at 4.62 tokens/s with a 7.79 GiB peak working set, and
+`/v1/shards/status` reported 41 stream shards, 11,226,972,160 stream bytes, 10,740,170,752 mapped,
+40 misses, 40 maps, zero evictions, zero failures. Peak working set across four measured runs was
+8.05 GiB at 4,096 tokens; the 32,768-token profile records 11.0 GiB after KV growth.
+
+5.6 tokens/s is usable for an occasional long-form answer, not interactive chat;
+`qwen38-27b-cpu` remains the default. Closing the gap needs expert-level leasing inside llama.cpp,
+which this project does not have.
+
+### Context widening — 2026-12-06
+
+The profile was widened from the project-wide 4,096 to **32,768** tokens because a client prompt
+the estimator scored at 4,588 tokens returned `400 context_overflow`. KV costs 83,968 bytes per
+token, so 32,768 tokens adds 2.24 GiB over the 4,096-token measurement; the profile records
+`estimated_ram_gb: 11.0` (8.05 GiB measured peak plus growth, rounded up), inside the 20 GiB
+budget with `min_free_after_load_gb` at 2. Verified after a clean restart: the spawned server ran
+with `--ctx-size 32768`, `/slots` reported `n_ctx = 32768`, and a request carrying **4,997 real
+prompt tokens** returned HTTP 200 with `finish_reason: length`, measuring 26.9 prompt tokens/s,
+186.5 s to first token, a 3.7 s load, a 9.34 GiB peak working set, and `/v1/shards/status` with
+`evictions=0, failures=0`. A 1,153-token probe measured 21.4 prompt tokens/s. Prefill, not
+policy, is the constraint: budget roughly three minutes per 5,000 prompt tokens.
+
+## Native compatibility matrix — measured 2026-11-28
+
+Each profile generated a core plus dense-layer sidecars and completed a short native smoke run at
+4,096 context, 16 CPU threads, and a 512 MiB mmap window. These runs establish **runtime
+compatibility**, not steady-state throughput or answer quality; the small window deliberately
+bounds mapped bytes, so process RSS here is not the shipped-window figure.
+
+| Model ID | Load s | Stream shards | Stream bytes | Peak mapped bytes | Maps / unmaps | Completion tokens | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `qwen38-27b-cpu` | 242.13 | 65 | 8,807,383,040 | 535,035,904 | 512 / 509 | 6 | 2.594 GB |
+| `qwen2.5-coder:14b` | 236.20 | 48 | 7,906,983,936 | 523,567,104 | 336 / 333 | 6 | 12.015 GB |
+| `qwen2.5-coder:7b` | 121.88 | 28 | 3,924,426,752 | 447,479,808 | 196 / 193 | 6 | 5.897 GB |
+| `qwen3:14b` | 241.63 | 40 | 8,195,932,160 | 432,799,744 | 280 / 278 | 6 | 11.839 GB |
+| `qwen2.5:14b` | 234.55 | 48 | 7,906,918,400 | 523,567,104 | 336 / 333 | 6 | 12.015 GB |
+| `qwen3.5:4b` | 57.67 | 32 | 2,115,764,224 | 535,035,904 | 256 / 249 | 6 | 3.447 GB |
+
+Every run reported `capability=windows-native-layer-stream-v1`, `runtime_attached=true` and
+`failures=0`. The Qwen3.8 six-token run included a 242.13-second cold load and severe per-token
+streaming overhead at the small window, so its 0.31 tokens/s is not a throughput benchmark.
+
+Additional live checks passed in that campaign: the registry exposed exactly its registered
+profiles; a model switch replaced the owned native process and removed the old PID; concurrent
+requests serialized; unload returned `runtime_attached=false`, `capability=null` and an empty
+loaded inventory; a deliberately reduced 0.01 GB budget rejected a 3.8 GB projection without
+spawning a native process; the opt-in live Qwen3.8 integration test generated a complete answer
+and closed cleanly; and at 390×844 and 1280×800 the page had no horizontal overflow with the
+native-status pill hidden at phone width by design.
+
+## Current live verification
+
+`README.md` records what was re-run for this rebuild: model listing, a streamed completion with
+backend token counts and latency telemetry, a second-model load/switch, a RAM-guard refusal, and
+the shard-status and usage-ledger payloads. Numbers there are copied from the live responses, not
+from this document's older runs.
+
+## Simulation mode
+
+The default simulation target is `qwen3.5:4b`, the smallest installed Qwen profile. Expert,
+adapter and index selections in simulation are deterministic synthetic overlays; they are not
+observed MoE routes. The simulator exercises real manager code, real file reads, real mmap
+behaviour, cancellation, admission, cache eviction and prefetch. Synthetic shard files are small
+and temporary. Model metadata and RAM projections come from the verified manifest.
+
+`SimulationExecutor.stream` emits one `ShardOutput` per leased shard in acquisition order,
+followed by exactly one `SimulationTrace` completion. Each output carries its ID, kind, byte
+count, digest, verification status and an optional read error; raw shard bytes are never emitted.
+A digest mismatch or per-shard read exception marks that shard and the final completion incorrect
+but does not suppress later outputs. `execute` and `run` drain the same stream and return the
+final trace only after validating:
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 ```text
 delivered shard IDs == loaded shard IDs
@@ -125,6 +324,7 @@ sum(delivered bytes_read) == bytes_hashed
 exactly one final completion, with no output after it
 ```
 
+<<<<<<< HEAD
 A missing completion, duplicate completion, post-completion output, mismatched final output list, or incomplete leased-shard coverage raises an error instead of returning a partial success.
 
 ## Benchmark
@@ -264,3 +464,24 @@ All four increments below were completed and verified on 2026-11-27. Real layer/
 - **Affinity starvation:** enforce per-task quotas and report affinity evictions.
 - **Alias double counting:** group by digest while preserving every model name in reports.
 - **Capability-score transfer:** use a fixed local suite and never equate projected simulated capability with measured quality.
+=======
+A missing completion, duplicate completion, post-completion output, mismatched final output list,
+or incomplete leased-shard coverage raises an error instead of returning a partial success.
+
+## Benchmark tooling
+
+`scripts/benchmark_shards.py` reports every inventory name, groups aliases by source digest, and
+never silently omits a model. Real generation is opt-in and limited to one model at a time; the
+default run is simulation-only. Strategies: full in-RAM, mmap, expert SSD streaming, semantic
+prefetch, and resident + retrieval. Reported metrics include cold/warm load time, p50/p95 latency,
+TTFT when available, tokens/s, peak accounted GiB, bytes read, cache/prefetch metrics, pressure
+and capability per GiB, with complete `shard_outputs` and `all_shard_outputs_delivered`
+validation. Reports distinguish expected, attempted, completed and failed requests.
+
+## Non-goals
+
+- Training or fine-tuning any model.
+- Per-expert/MoE streaming from the native runtime.
+- Claiming expert routing from inventory or Ollama, which exposes only aggregate statistics.
+- Treating file size as mmap RSS, or simulated capability as measured quality.
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
