@@ -3,11 +3,19 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
+<<<<<<< HEAD
 name = "literesident"
 version = "0.1.0"
 description = "LiteResident: capability-aware, CPU-only local LLM inference for a 32 GB laptop"
 readme = "README.md"
 requires-python = ">=3.11"
+=======
+name = "qwencpu"
+version = "0.1.0"
+description = "Qwen CPU: local-first, CPU-only inference for the Qwen model family"
+readme = "README.md"
+requires-python = ">=3.12"
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
@@ -16,6 +24,11 @@ dependencies = [
     "pyyaml>=6.0",
     "psutil>=5.9",
     "python-dotenv>=1.0",
+<<<<<<< HEAD
+=======
+    "pypdf>=4.2",
+    "python-multipart>=0.0.9",
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 ]
 
 [project.optional-dependencies]
@@ -25,13 +38,21 @@ dev = [
 ]
 
 [project.scripts]
+<<<<<<< HEAD
 literesident = "literesident.main:main"
+=======
+qwencpu = "qwencpu.main:main"
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
+<<<<<<< HEAD
 literesident = ["ui/*.html"]
+=======
+qwencpu = ["ui/*.html", "ui/*.js", "ui/*.css", "ui/*.md"]
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 [tool.setuptools.data-files]
 config = [
@@ -45,12 +66,20 @@ config = [
 testpaths = ["tests"]
 addopts = "-ra"
 markers = [
+<<<<<<< HEAD
     "integration: needs a live local backend; set LITERESIDENT_RUN_INTEGRATION=1 to run",
+=======
+    "integration: needs a live local backend; set QWENCPU_RUN_INTEGRATION=1 to run",
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 ]
 
 [tool.ruff]
 line-length = 100
+<<<<<<< HEAD
 target-version = "py311"
+=======
+target-version = "py312"
+>>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
