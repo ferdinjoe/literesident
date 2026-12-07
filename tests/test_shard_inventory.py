@@ -127,9 +127,12 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for name in manifest.metadata["installed_names"]
     )
-    assert len(catalog.manifests) == 15
-    assert len(installed_names) == 16
-    assert len(set(installed_names)) == 16
+    assert len(catalog.manifests) == 18
+    assert len(installed_names) == 19
+    assert len(set(installed_names)) == 19
+    assert catalog.get("nemotron-mini:4b").architecture == "nemotron"
+    assert catalog.get("deepseek-r1:14b").architecture == "qwen2"
+    assert catalog.get("gpt-oss:20b").architecture == "gpt-oss"
     assert catalog.get("qwen38-27b-cpu").digest == catalog.get(
         "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"
     ).digest
@@ -537,3 +540,174 @@ def test_merging_an_inventory_entry_keeps_the_other_models(tmp_path):
 
 def test_merging_into_a_missing_file_only_keeps_the_new_models(tmp_path):
     assert _merge_models(tmp_path / "absent.yaml", [{"name": "a"}]) == [{"name": "a"}]
+
+
+NEMOTRON_MEASURED_SUFFIXES = (
+    "attn_k.weight",
+    "attn_norm.bias",
+    "attn_norm.weight",
+    "attn_output.weight",
+    "attn_q.weight",
+    "attn_v.weight",
+    "ffn_down.weight",
+    "ffn_norm.bias",
+    "ffn_norm.weight",
+    "ffn_up.weight",
+)
+
+# Mirrors the nemotron-mini:4b Ollama blob read on 2026-12-07: 32 blocks, 24 attention
+# heads, 8 KV heads, 3,072 wide, 4,096 native context.
+NEMOTRON_METADATA = (
+    ("general.architecture", 8, "nemotron"),
+    ("general.file_type", 4, 15),
+    ("nemotron.block_count", 4, 32),
+    ("nemotron.context_length", 4, 4096),
+    ("nemotron.attention.head_count", 4, 24),
+    ("nemotron.attention.head_count_kv", 4, 8),
+    ("nemotron.embedding_length", 4, 3072),
+)
+
+
+def _nemotron_gguf(tmp_path):
+    tensors = [("token_embd.weight", [8, 4], 0, 0, 128)]
+    slot = 1
+    for layer in range(32):
+        for suffix in NEMOTRON_MEASURED_SUFFIXES:
+            tensors.append((f"blk.{layer}.{suffix}", [8, 4], 0, slot * 128, 128))
+            slot += 1
+    tensors.append(("output.weight", [8, 4], 0, slot * 128, 128))
+    return _write_gguf(tmp_path, tensors, metadata_values=NEMOTRON_METADATA)
+
+
+def test_every_measured_nemotron_block_tensor_is_inventoried():
+    for suffix in NEMOTRON_MEASURED_SUFFIXES:
+        assert _group_key(f"blk.3.{suffix}", "nemotron")[0] == "dense", suffix
+    assert len(NEMOTRON_MEASURED_SUFFIXES) == 10
+
+
+def test_nemotron_does_not_assume_a_fused_attention_projection():
+    with pytest.raises(InventoryError, match="unrecognized block tensor"):
+        _group_key("blk.3.attn_qkv.weight", "nemotron")
+
+
+def test_nemotron_kv_geometry_is_derived_from_head_counts(tmp_path):
+    manifest = build_manifest_from_gguf(
+        [_nemotron_gguf(tmp_path)], name="nemotron-mini:4b", context_tokens=4096
+    )["models"][0]
+    assert manifest["architecture"] == "nemotron"
+    assert manifest["context_tokens"] == 4096
+    assert manifest["kv_profile"]["bytes_per_token"] == 131072
+    streams = [shard for shard in manifest["shards"] if shard["residency"] == "stream"]
+    assert {shard["layer_start"] for shard in streams} == set(range(32))
+    by_first = {shard["metadata"]["first_tensor"]: shard for shard in manifest["shards"]}
+    for name in ("token_embd.weight", "output.weight"):
+        assert by_first[name]["residency"] == "resident"
+        assert by_first[name]["evictable"] is False
+
+
+# Read off the gpt-oss:20b Ollama blob on 2026-12-07: 24 blocks, 459 tensors, of which 19
+# per block.  Three of the block projections hold all 32 routed experts fused together.
+GPT_OSS_MEASURED_DENSE_SUFFIXES = (
+    "attn_k.bias",
+    "attn_k.weight",
+    "attn_norm.weight",
+    "attn_output.bias",
+    "attn_output.weight",
+    "attn_q.bias",
+    "attn_q.weight",
+    "attn_sinks.weight",
+    "attn_v.bias",
+    "attn_v.weight",
+    "ffn_gate_inp.bias",
+    "ffn_gate_inp.weight",
+    "post_attention_norm.weight",
+)
+
+GPT_OSS_MEASURED_EXPERT_SUFFIXES = (
+    "ffn_down_exps.bias",
+    "ffn_down_exps.weight",
+    "ffn_gate_exps.bias",
+    "ffn_gate_exps.weight",
+    "ffn_up_exps.bias",
+    "ffn_up_exps.weight",
+)
+
+GPT_OSS_METADATA = (
+    ("general.architecture", 8, "gpt-oss"),
+    ("general.file_type", 4, 4),
+    ("gpt-oss.block_count", 4, 24),
+    ("gpt-oss.context_length", 4, 131072),
+    ("gpt-oss.expert_count", 4, 32),
+    ("gpt-oss.expert_used_count", 4, 4),
+    ("gpt-oss.attention.head_count", 4, 64),
+    ("gpt-oss.attention.head_count_kv", 4, 8),
+    ("gpt-oss.attention.key_length", 4, 64),
+    ("gpt-oss.attention.value_length", 4, 64),
+    ("gpt-oss.embedding_length", 4, 2880),
+)
+
+
+def _gpt_oss_gguf(tmp_path):
+    tensors = [("token_embd.weight", [8, 4], 0, 0, 128)]
+    slot = 1
+    for layer in range(24):
+        for suffix in GPT_OSS_MEASURED_DENSE_SUFFIXES + GPT_OSS_MEASURED_EXPERT_SUFFIXES:
+            tensors.append((f"blk.{layer}.{suffix}", [8, 4], 0, slot * 128, 128))
+            slot += 1
+    tensors.append(("output.weight", [8, 4], 0, slot * 128, 128))
+    return _write_gguf(tmp_path, tensors, metadata_values=GPT_OSS_METADATA)
+
+
+def test_every_measured_gpt_oss_block_tensor_is_inventoried():
+    for suffix in GPT_OSS_MEASURED_DENSE_SUFFIXES:
+        assert _group_key(f"blk.3.{suffix}", "gpt-oss", 32)[0] == "dense", suffix
+    expected_expert = ("expert", 3, tuple(range(32)))
+    for suffix in GPT_OSS_MEASURED_EXPERT_SUFFIXES:
+        assert _group_key(f"blk.3.{suffix}", "gpt-oss", 32) == expected_expert, suffix
+    assert len(GPT_OSS_MEASURED_DENSE_SUFFIXES) == 13
+    assert len(GPT_OSS_MEASURED_EXPERT_SUFFIXES) == 6
+
+
+def test_gpt_oss_fused_experts_stay_fail_closed_without_a_declared_count():
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _group_key("blk.3.ffn_gate_exps.weight", "gpt-oss", None)
+
+
+def test_gpt_oss_declares_no_dense_block_mlp(tmp_path):
+    # The measured blob keeps 19 block tensors, so a bmlp projection is not assumed here.
+    with pytest.raises(InventoryError, match="unrecognized block tensor"):
+        _group_key("blk.3.bmlp_gate_up.weight", "gpt-oss", 32)
+
+
+def test_gpt_oss_inventory_routes_every_fused_expert_shard(tmp_path):
+    manifest = build_manifest_from_gguf(
+        [_gpt_oss_gguf(tmp_path)],
+        name="gpt-oss:20b",
+        context_tokens=4096,
+        quantization="MXFP4",
+    )["models"][0]
+    assert manifest["architecture"] == "gpt-oss"
+    assert manifest["quantization"] == "MXFP4"
+    assert manifest["context_tokens"] == 4096
+    assert manifest["kv_profile"]["bytes_per_token"] == 49152
+    experts = [shard for shard in manifest["shards"] if shard["kind"] == "moe_expert"]
+    assert len(experts) == 24
+    assert all(len(shard["expert_ids"]) == 32 for shard in experts)
+    assert all(shard["residency"] == "stream" and shard["evictable"] for shard in experts)
+    dense_layers = {
+        shard["layer_start"]
+        for shard in manifest["shards"]
+        if shard["kind"] == "dense_layer" and shard["layer_start"] is not None
+    }
+    assert dense_layers == set(range(24))
+
+
+def test_gpt_oss_falls_back_to_the_file_type_without_a_quantization_label(tmp_path):
+    # The measured 13 GB blob carries general.file_type = 4 and no general.quantization
+    # string, so the MXFP4 name in config/shard_manifest.yaml comes from --quantization.
+    manifest = build_manifest_from_gguf(
+        [_gpt_oss_gguf(tmp_path)], name="gpt-oss:20b", context_tokens=4096
+    )["models"][0]
+    assert manifest["quantization"] == "gguf-file-type-4"
+
+

@@ -18,6 +18,9 @@ def test_sources_cover_every_registry_model_in_order():
         "qwen2.5:14b",
         "llama3.1:8b-instruct-q6",
         "qwen4-35b-a3b-cpu",
+        "nemotron-mini:4b",
+        "deepseek-r1:14b",
+        "gpt-oss:20b",
     ]
     by_name = {spec.name: spec for spec in sources}
     assert by_name["qwen38-27b-cpu"].source == "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"

@@ -1053,3 +1053,100 @@ def test_admission_restores_the_native_runtime_before_the_ram_guard(settings, mo
     )
 
     assert calls == ["restore", "loaded"]
+
+
+def _channel_events(parts, model="test-model", backend="ollama"):
+    events = [StreamEvent(text=part) for part in parts]
+    events.append(
+        StreamEvent(
+            text="",
+            done=True,
+            finish_reason=FinishReason.STOP,
+            stats=GenerationStats(
+                model=model,
+                backend=backend,
+                prompt_tokens=5,
+                completion_tokens=len(parts),
+                token_counts="backend",
+                total_latency_s=0.2,
+            ),
+        )
+    )
+    return events
+
+
+#: Measured shape of a gpt-oss reply: the analysis prose, then the channel transition the
+#: pinned llama.cpp build leaves in delta.content, then the final answer.
+CHANNEL_PARTS = [
+    "The user wants three branches. Provide three",
+    "<|end|><|start|>assis",
+    "tant<|channel|>final<|message|>",
+    "- Legislative makes laws.",
+]
+
+
+def test_chatml_scrubber_strips_gpt_oss_channel_markup(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=_channel_events(CHANNEL_PARTS))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+                scrub_chatml_markers=True,
+            )
+        },
+    )
+    result = asyncio.run(resident.generate("Hello", max_tokens=32))
+    assert "<|" not in result.text
+    assert "|>" not in result.text
+    # Scrubbing removes scaffolding only: analysis prose and the final answer both survive.
+    assert "The user wants three branches" in result.text
+    assert "- Legislative makes laws." in result.text
+
+
+def test_chatml_scrubber_is_opt_in_for_every_other_profile(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=_channel_events(CHANNEL_PARTS))
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    result = asyncio.run(resident.generate("Hello", max_tokens=32))
+    assert "<|channel|>final<|message|>" in result.text
+
+
+def test_chatml_scrubber_covers_a_transition_split_across_every_fragment(settings, monkeypatch):
+    # The live gpt-oss stream emitted one marker per fragment, with the template newline
+    # between the role and the channel, which left bare "assistant" and "final" lines behind.
+    parts = [
+        "Provide three bullet lines.",
+        "<|end|>",
+        "<|start|>",
+        "assistant",
+        "\n",
+        "<|channel|>",
+        "final",
+        "<|message|>",
+        "- Legislative makes laws.",
+    ]
+    backend = FakeBackend("ollama", events=_channel_events(parts))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+                scrub_chatml_markers=True,
+            )
+        },
+    )
+    result = asyncio.run(resident.generate("Hello", max_tokens=32))
+    assert "<|" not in result.text
+    lines = [line.strip() for line in result.text.splitlines()]
+    assert "assistant" not in lines
+    assert "final" not in lines
+    assert "Provide three bullet lines." in result.text
+    assert "- Legislative makes laws." in result.text

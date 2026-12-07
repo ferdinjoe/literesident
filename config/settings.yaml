@@ -53,8 +53,12 @@ backends:
     # stream mapped keeps a 100% hit rate: 1.84 tok/s at a 10.2 GiB peak working set
     # for Qwen3.8. 11,264 MiB is the smallest window that also holds the 10.46 GiB
     # Qwen4-35B-A3B stream (0.88 -> 4.21 tok/s at 16 threads). The window is only an
-    # upper bound, and the largest non-Qwen4 stream is 8.40 GiB, so no other profile
-    # changes behavior. Both stay inside the 20 GiB model budget on this 32 GiB host.
+    # upper bound. gpt-oss:20b became the largest stream on 2026-12-07 at 10.68 GiB
+    # (11,464,605,696 bytes across 24 shards: 24 maps, 0 unmaps, 0 evictions), just
+    # inside this window; every other profile streams at most 8.40 GiB, and both of the
+    # large ones stay inside the 20 GiB model budget on this 32 GiB host. Narrowing the
+    # window was tested on gpt-oss at 6,144 MiB: peak working set was unchanged at
+    # 19.07 GB and decode fell from 14.40 to 1.89 tok/s, so 11,264 MiB stands.
     shard_window_mib: 11264
     startup_timeout_seconds: 900
     shutdown_timeout_seconds: 15

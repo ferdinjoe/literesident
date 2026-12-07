@@ -80,10 +80,13 @@ def test_registry_exposes_audited_text_and_tool_profiles():
     path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
     registry = ModelRegistry.load(path)
     expected = {
+        "deepseek-r1:14b": 12.1,
         "gemma4:e4b": 13.0,
+        "gpt-oss:20b": 12.1,
         "llama3.1:8b-instruct-q6": 6.5,
         "mashriram/sarvam-1:latest": 3.0,
         "mistral:7b": 6.0,
+        "nemotron-mini:4b": 2.8,
         "phi4-mini:latest": 4.0,
         "qwen2.5-coder:14b": 12.0,
         "qwen2.5-coder:7b": 6.0,
@@ -102,8 +105,17 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         expected_context = 32768 if name == "qwen4-35b-a3b-cpu" else 4096
         assert spec.context_tokens == expected_context
         assert spec.estimated_ram_gb == ram_gb
-        assert spec.thinking is False
-    measured = {"qwen3.5:4b", "qwen38-27b-cpu", "llama3.1:8b-instruct-q6", "qwen4-35b-a3b-cpu"}
+        # DeepSeek-R1-Distill reasons before answering and has no switch to turn that off.
+        assert spec.thinking is (name == "deepseek-r1:14b"), name
+    measured = {
+        "qwen3.5:4b",
+        "qwen38-27b-cpu",
+        "llama3.1:8b-instruct-q6",
+        "qwen4-35b-a3b-cpu",
+        "nemotron-mini:4b",
+        "deepseek-r1:14b",
+        "gpt-oss:20b",
+    }
     for name in measured:
         assert registry.get(name).estimate_source == EstimateSource.MEASURED
     for name in set(expected) - measured:
@@ -150,3 +162,12 @@ def test_empty_registry_is_safe_for_optional_components():
     assert registry.names() == []
     assert registry.get("missing") is None
     assert ModelSpec(name="tiny").role.value == "general"
+
+
+def test_only_the_gpt_oss_profile_asks_for_chatml_marker_scrubbing():
+    path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(path)
+    # gpt-oss leaks ChatML channel tokens into delta.content; no other profile emits them.
+    assert registry.get("gpt-oss:20b").scrub_chatml_markers is True
+    for name in set(registry.names()) - {"gpt-oss:20b"}:
+        assert registry.get(name).scrub_chatml_markers is False, name

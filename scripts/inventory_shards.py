@@ -86,6 +86,26 @@ _DENSE_BLOCK_SUFFIXES = {
             "proj.weight",
         }
     ),
+    # Measured from the gpt-oss:20b Ollama blob (gpt-oss arch, 24 blocks, 32 routed
+    # experts per block).  The routed expert projections are fused tensors, so they are
+    # inventoried through _FUSED_EXPERT_SUFFIXES instead of as dense per-layer weights.
+    "gpt-oss": frozenset(
+        {
+            "attn_k.bias",
+            "attn_k.weight",
+            "attn_norm.weight",
+            "attn_output.bias",
+            "attn_output.weight",
+            "attn_q.bias",
+            "attn_q.weight",
+            "attn_sinks.weight",
+            "attn_v.bias",
+            "attn_v.weight",
+            "ffn_gate_inp.bias",
+            "ffn_gate_inp.weight",
+            "post_attention_norm.weight",
+        }
+    ),
     "llama": frozenset(
         {
             "attn_k.weight",
@@ -95,6 +115,23 @@ _DENSE_BLOCK_SUFFIXES = {
             "attn_v.weight",
             "ffn_down.weight",
             "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+        }
+    ),
+    # Measured from the nemotron-mini:4b Ollama blob (nemotron arch, 32 blocks, 4.2B
+    # parameters, Q4_K_M).  Separate q/k/v projections carry no attention bias; the
+    # layer-norms do.
+    "nemotron": frozenset(
+        {
+            "attn_k.weight",
+            "attn_norm.bias",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_norm.bias",
             "ffn_norm.weight",
             "ffn_up.weight",
         }
@@ -230,12 +267,22 @@ _DENSE_BLOCK_SUFFIXES = {
         }
     ),
 }
-_DERIVED_KV_ARCHITECTURES = frozenset({"llama", "phi3", "qwen2", "qwen25vl"})
+_DERIVED_KV_ARCHITECTURES = frozenset({"llama", "nemotron", "phi3", "qwen2", "qwen25vl"})
 
 # Routed experts fused into one tensor per projection.  They can only be inventoried as
 # expert shards when the GGUF itself declares how many experts a layer holds, so the
 # expert range is measured metadata rather than a guessed row count.
 _FUSED_EXPERT_SUFFIXES = {
+    "gpt-oss": frozenset(
+        {
+            "ffn_down_exps.bias",
+            "ffn_down_exps.weight",
+            "ffn_gate_exps.bias",
+            "ffn_gate_exps.weight",
+            "ffn_up_exps.bias",
+            "ffn_up_exps.weight",
+        }
+    ),
     "qwen4exp": frozenset(
         {
             "ffn_down_exps.weight",

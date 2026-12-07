@@ -1,4 +1,4 @@
-"""Install Ollama and download every Qwen source listed in config/models.yaml.
+"""Install Ollama and download every model source listed in config/models.yaml.
 
 Run from the project root after installing the package:
 
@@ -8,7 +8,9 @@ The script is idempotent: an existing Ollama install and already-pulled blobs ar
 reused. Windows installs through winget, macOS through Homebrew and Linux through the
 official Ollama install script. The two Hugging Face GGUF sources are imported under
 the app's model names (qwen38-27b-cpu, qwen4-35b-a3b-cpu) so the shard inventory can
-group them. Downloads are large; ``--dry-run`` prints every command first.
+group them; every other source, including gpt-oss:20b, deepseek-r1:14b and
+nemotron-mini:4b, is pulled under the same name the registry already uses. Downloads
+are large; ``--dry-run`` prints every command first.
 """
 
 from __future__ import annotations

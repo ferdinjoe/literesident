@@ -7,15 +7,15 @@ LiteResident now has two separate sharding subsystems:
 - **Native dense-layer streaming is the real chat path.** A pinned llama.cpp patch maps a resident core GGUF and streams whole dense-layer GGUF sidecars through a bounded Windows mmap window. Every registered model uses this path, with no whole-model fallback. Settings and registry validation reject whole-model backend selections and fallback overrides.
 - **`ModelShardManager` remains a simulation/inventory subsystem.** It does not download models, change Windows or Ollama settings, or claim real MoE expert routing. Its hypothetical expert, adapter, and index workloads are explicitly synthetic.
 
-The native path does not execute individual MoE experts. It streams whole dense transformer-layer groups, and a layer group may contain fused expert tensors. The installed inventory contains 16 names grouped into 15 unique source manifests covering 883 validated, byte-addressed shards and 109,819,243,072 bytes. Of those, 83 shards are measured `moe_expert` ranges and all 83 belong to `qwen4-35b-a3b-cpu`: its GGUF header declares `expert_count = 256`, so each expert shard records the declared 256-id range instead of a guessed row count. Every other installed model still reports dense blocks only, and hypothetical experts used by the simulator remain explicitly marked `synthetic`.
+The native path does not execute individual MoE experts. It streams whole dense transformer-layer groups, and a layer group may contain fused expert tensors. The installed inventory contains 19 names grouped into 18 unique source manifests covering 1,087 validated, byte-addressed shards (956 dense-layer, 131 expert) and 136,711,211,072 bytes. Of those, 131 shards are measured `moe_expert` ranges: 83 belong to `qwen4-35b-a3b-cpu`, whose GGUF header declares `expert_count = 256`, and 48 belong to `gpt-oss:20b`, whose header declares 32 routed experts per block across 24 blocks. Because the count is declared, each expert shard records that id range instead of a guessed row count. Every other installed model still reports dense blocks only, and hypothetical experts used by the simulator remain explicitly marked `synthetic`.
 
 Because Qwen4's routed experts are fused into one tensor per projection per layer, the native lease unit for that model is still a whole layer shard (238-464 MiB) that carries all 256 experts inside it. Selecting a single expert without page-ing the surrounding fused tensor is **not implemented**. The inventory does separate the byte ranges so that the RAM ledger, the simulation, and `/v1/shards/status` can report expert bytes honestly.
 
 Qwen4 also ships a 10.73 GiB (11,520,258,048-byte) `per_layer_token_embd.weight` table that llama.cpp reads lazily (`TENSOR_READ_LAZY`). The inventory breaks a core run at that tensor's boundary, so the embedding tables stay `resident` while the lazy table is its own evictable `stream` run rather than being pinned.
 
-Inventory regeneration on 2026-11-27 preserved every installed name and every previously measured shard byte. The range count changed from 701 to 566 because vision/audio blocks are now grouped by modality rather than incorrectly split by their internal block numbers. The 2026-12-06 Qwen4 entry was produced by the `--gguf` route below, which inventories a local GGUF file directly and merges into the manifest without touching the Ollama store.
+Inventory regeneration on 2026-11-27 preserved every installed name and every previously measured shard byte. The range count changed from 701 to 566 because vision/audio blocks are now grouped by modality rather than incorrectly split by their internal block numbers. The 2026-12-06 Qwen4 entry was produced by the `--gguf` route below, which inventories a local GGUF file directly and merges into the manifest without touching the Ollama store. The 2026-12-07 regeneration added `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` from the Ollama store and grew the manifest to 18 unique sources, 1,087 ranges and 136,711,211,072 bytes; supporting them needed two inventory additions, the `gpt-oss` architecture (fused `ffn_*_exps` tensors across 32 declared experts per block, MXFP4 weights with no `general.quantization` string, so the label falls back to `general.file_type`) and the `nemotron` architecture.
 
-On 2026-11-28, runtime sidecars were generated for all ten registered profiles and every profile passed a strict native dense-layer smoke test. Resident-level switching, serialization, unload, RAM refusal, the live Qwen3.8 integration test, and fresh browser/API checks also passed. The detailed native matrix and its limitations are recorded below. On 2026-12-06 the twelfth profile, `qwen4-35b-a3b-cpu`, passed the same native handshake, and the mmap window grew to 11,264 MiB to stop that model's 10.46 GiB stream from thrashing (see the measured result below).
+On 2026-11-28, runtime sidecars were generated for all ten registered profiles and every profile passed a strict native dense-layer smoke test. Resident-level switching, serialization, unload, RAM refusal, the live Qwen3.8 integration test, and fresh browser/API checks also passed. The detailed native matrix and its limitations are recorded below. On 2026-12-06 the twelfth profile, `qwen4-35b-a3b-cpu`, passed the same native handshake, and the mmap window grew to 11,264 MiB to stop that model's 10.46 GiB stream from thrashing (see the measured result below). On 2026-12-07 the thirteenth through fifteenth profiles — `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` — generated their own sidecar sets (25, 49, and 33 files) and passed the same handshake with zero evictions and zero failures. `gpt-oss:20b` now holds the largest stream at 10.68 GiB, so it is the profile that depends on the 11,264 MiB window being kept; a measured A/B at 6,144 MiB left its peak working set unchanged at 19.07 GB and cut decode from 14.40 to 1.89 tokens/s.
 
 ## Goals
 
@@ -234,6 +234,100 @@ Budget roughly three minutes of prompt processing per 5,000 prompt tokens; a 32,
 would therefore take about twenty minutes before its first token. The window removes the refusal; it
 does not make long prompts interactive.
 
+## gpt-oss, DeepSeek-R1, and Nemotron import — 2026-12-07
+
+Three more profiles came from the Ollama library rather than a downloaded GGUF, so the whole
+pipeline ran against blobs already inside `OLLAMA_MODELS` (`D:\AI\Models\Ollama\blobs` on this
+host):
+
+| Model | Blob | Arch / quantization label | Inventory result | Runtime sidecars |
+| --- | ---: | --- | --- | --- |
+| `gpt-oss:20b` | 13,793,422,816 | `gpt-oss` / `MXFP4` | 121 ranges: 73 dense-layer, 48 measured `moe_expert` (32 declared expert ids each) | 1 core (2,330,310,112) + 24 identical 477,691,904-byte streams |
+| `deepseek-r1:14b` | 8,988,109,952 | `qwen2` / `Q4_K_M` | 49 dense-layer ranges | 1 core (1,082,567,744) + 48 streams of 154,927,104-174,522,368 bytes |
+| `nemotron-mini:4b` | 2,697,386,784 | `nemotron` / `Q4_K_M` | 34 dense-layer ranges | 1 core (1,093,833,536) + 32 streams of 46,071,808-54,198,272 bytes |
+
+Two architecture gaps had to be closed first. `gpt-oss` and `nemotron` were absent from the
+inventory's known-architecture tables, so `scripts/inventory_shards.py` now carries both, measured
+from the blobs (gpt-oss: 24 blocks, 32 routed experts, MXFP4 `ffn_*_exps` tensors plus BF16
+attention; nemotron: 32 blocks, 24 heads with 8 KV heads). `nemotron` also joins
+`_DERIVED_KV_ARCHITECTURES`, so its KV profile is derived from the header rather than guessed.
+gpt-oss is additionally the first artifact whose GGUF carries **no `general.quantization` string**:
+the label is derived as `quantization or general.quantization or f"gguf-file-type-{general.file_type}"`,
+so an unconfigured inventory of this blob reports `gguf-file-type-4`, and the registry entry pins the
+real `MXFP4` label. Both behaviors are asserted by tests rather than assumed.
+
+Fused experts are recorded but not leased. gpt-oss's 48 `moe_expert` ranges carry 10,178,887,680
+bytes of expert tensors inside 24 layer groups, and the native runtime still leases a whole layer
+shard, so routing a single expert remains unimplemented — the same limitation documented for Qwen4.
+
+### Measured result — 2026-12-07
+
+Each profile completed a live request through the running service at 4,096 context, 16 CPU threads,
+and the shipped 11,264 MiB window, and each mapped its entire stream exactly once:
+
+| Model | Load s | Stream shards | Stream bytes | Peak mapped bytes | Maps / unmaps / evictions / failures | Hits | Completion tokens | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| `gpt-oss:20b` | 104.38 | 24 | 11,464,605,696 | 11,464,605,696 | 24 / 0 / 0 / 0 | 55,080 | 102 | 19.07 GB (12.05 GB steady) |
+| `deepseek-r1:14b` | 233.54 | 48 | 7,906,787,328 | 7,906,787,328 | 48 / 0 / 0 / 0 | 20,544 | 77 | 12.01 GB |
+| `nemotron-mini:4b` | 3.73 | 32 | 1,604,321,280 | 1,604,321,280 | 32 / 0 / 0 / 0 | 448 | 4 | 2.68 GB |
+
+Isolated `scripts/benchmark.py --json` runs (2 measured runs, 1 warmup, 64 max tokens) measured
+14.29-14.50 tokens/s for gpt-oss after a 427.35 s cold load, 5.69-5.80 tokens/s for DeepSeek-R1
+after 236.32 s, and 19.21-19.31 tokens/s for Nemotron after 70.68 s, with 5.87-5.94 prompt tokens/s
+on DeepSeek-R1 and 17.7-18.9 on Nemotron. gpt-oss's 19.07 GB peak is a load-time working-set spike,
+not a committed reservation: `process_private_working_set_bytes` held at 9.93 GB and available RAM
+recovered from 0.43 GB to 7.36 GB once the load finished.
+
+Narrowing the window does not buy that RAM back. At `shard_window_mib: 6144` the gpt-oss peak was
+still 19.07 GB, steady RSS fell only from 12.05 to 11.48 GB, and decode collapsed from 14.40 to 1.89
+tokens/s, because 24 × 477,691,904-byte layer shards no longer fit together and every token re-faults
+the weight set. The setting was reverted byte-for-byte and the window stays at 11,264 MiB, which is
+now sized by gpt-oss rather than Qwen4.
+
+### ChatML channel scrubbing — 2026-12-07
+
+gpt-oss writes its reasoning into a ChatML channel, and the pinned llama.cpp build leaves the
+transition tokens in `delta.content` even with `--reasoning off`, so a reply reached the API as
+`...analysis...<|end|><|start|>assistant<|channel|>final<|message|>...answer...`. A per-profile
+`scrub_chatml_markers` flag removes those tokens in `_ChatMLScrubber`: a transition is matched as one
+unit (tolerating the newline the chat template emits inside it), stray single tokens are matched
+separately, and a tail made only of marker characters is held back until it can neither grow into a
+marker nor be flushed at the end of the stream. Ordinary prose is never delayed. Tests feed the
+transition as separate fragments — one marker token per piece, with the template newline between the
+role and the channel, which is exactly what the live stream emitted — and assert that no other
+profile opts in.
+
+## Direct-Ollama check — 2026-12-07
+
+Because all three blobs live in the Ollama store, each was also driven through Ollama's own
+`/api/generate` (0.40.21, `OLLAMA_MODELS=D:\AI\Models\Ollama`, 48-64 tokens, temperature 0.2) with
+LiteResident's backend unloaded, to confirm the names resolve and generate outside this service:
+
+| Model | Wall | Load | Outcome |
+| --- | ---: | ---: | --- |
+| `nemotron-mini:4b` | 74.5 s | 70.6 s | `done_reason length`, 48 tokens, correct three-branch answer |
+| `deepseek-r1:14b` | 230.5 s | 219.2 s | `done_reason length`, 64 tokens, every one of them chain of thought — no answer text in `response`; with 48 tokens the field was empty |
+| `gpt-oss:20b` (default server) | 302.2 s | — | `HTTP 500: timed out waiting for llama-server to start` |
+| `gpt-oss:20b` (`OLLAMA_LOAD_TIMEOUT=1800`) | 343.0 s | 340.3 s | `done_reason stop`, 22 tokens, `- Executive / - Legislative / - Judicial` |
+
+The gpt-oss failure is Ollama's 300-second default load timeout, not a broken import: the same
+13,793,422,816-byte blob needs 331-340 s to map on this host, which is longer than the default and
+shorter than the override. Measured through the native runtime the same model loads in 104.38 s
+because the shard stream pages in only 11.46 GiB of layer weights instead of mapping the whole
+blob. Set `OLLAMA_LOAD_TIMEOUT` in the environment the `ollama serve` process inherits, restart the
+server, and the raw path works.
+
+`deepseek-r1:14b` shows the other half of the same trade. Its `think: false` request still returned
+`<think>`-prefixed reasoning inside `response` — the option does not suppress what the model writes
+into the text itself — so a 64-token budget spends everything on reasoning. LiteResident gives the
+profile a 4,096-token window and continuation checks, which is why the identical prompt produces
+"The capital of France is Paris." through `/v1/chat/completions`.
+
+Two smaller notes for anyone scripting against Ollama directly: `POST /api/stop` returns 404 on
+0.40.21, so release a model with the `ollama stop <model>` CLI; and the server logs an Intel Arc
+iGPU through Vulkan reporting `total="18.0 GiB"`, which is shared system RAM, so `ollama ps`
+placement is not a GPU/CPU decision this machine can actually make.
+
 ## Native runtime verification — 2026-11-28
 
 Each registered profile generated a core plus dense-layer sidecars and completed a final successful native smoke run with a short prompt, 4,096 context, 16 CPU threads, and a 512 MiB global mmap window. Every accepted run required nonempty text, positive backend completion-token count, exactly one final completion event, `FinishReason.STOP`, backend token counts, exact capability and manifest shard/byte totals, the configured window, zero native failures, positive map/unmap counts, bounded peak mapped bytes, exact core-model identity, and clean shutdown.
@@ -344,7 +438,7 @@ From the repository root in PowerShell, with `OLLAMA_MODELS` pointed at an insta
   --repeats 20 --context 64 --seed 7 --max-p95-ms 30000 `
   --output .scratch/benchmark-default.json
 
-# Same five strategies for all 15 unique installed source manifests.
+# Same five strategies for every unique installed source manifest (18 since 2026-12-07).
 .\.venv\Scripts\python.exe scripts\benchmark_shards.py --all-models `
   --repeats 20 --context 64 --seed 7 --max-p95-ms 30000 `
   --output .scratch/benchmark-all-models.json

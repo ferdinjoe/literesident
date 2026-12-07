@@ -4,7 +4,49 @@ For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [Link
 
 LiteResident is a local-first, CPU-only inference service for Windows. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine.
 
-## New in this build: Qwen4-35B-A3B
+## New in this build: three more Ollama models (gpt-oss, DeepSeek-R1, Nemotron)
+
+**`gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` were added on 2026-12-07** — pulled into the local Ollama store, inventoried from their real GGUF tensors, sharded, loaded, and measured on this 32 GB machine. `gpt-oss:20b` is the first OpenAI-authored profile in the registry and, at 10.68 GiB, now holds the largest streamed shard set; `deepseek-r1:14b` is the first profile registered with thinking left on; `nemotron-mini:4b` carries the smallest RAM projection in the registry and is the fastest profile measured through the native runtime at 19.3 tokens/s.
+
+| Fact | `gpt-oss:20b` | `deepseek-r1:14b` | `nemotron-mini:4b` |
+| --- | --- | --- | --- |
+| Ollama source | 13,793,422,816-byte blob, `gpt-oss` arch, 20.9B params, MXFP4 weights | 8,988,109,952-byte blob, `qwen2` arch, 14.8B params, Q4_K_M | 2,697,386,784-byte blob, `nemotron` arch, 4.2B params, Q4_K_M |
+| Ollama capabilities | completion, tools, thinking (low/medium/high) | completion, tools, thinking | completion, tools |
+| Native → profile context | 131,072 → **4,096** | 131,072 → **4,096** | 4,096 → **4,096** (cannot widen) |
+| Runtime shards | one 2,330,310,112-byte core + 24 identical 477,691,904-byte streams | one 1,082,567,744-byte core + 48 streams of 154,927,104-174,522,368 bytes | one 1,093,833,536-byte core + 32 streams of 46,071,808-54,198,272 bytes |
+| Streamed bytes | **11,464,605,696** (10.68 GiB) | 7,906,787,328 (7.36 GiB) | 1,604,321,280 (1.49 GiB) |
+| Shard lease | 24 maps, 0 unmaps, **0 evictions, 0 failures**, 55,080 hits | 48 maps, 0 unmaps, **0 evictions, 0 failures**, 20,544 hits | 32 maps, 0 unmaps, **0 evictions, 0 failures**, 448 hits |
+| Decode (clean 2-run bench) | **14.29-14.50 tok/s** | **5.69-5.80 tok/s** | **19.21-19.31 tok/s** |
+| Cold load | 427.35 s isolated, 104.38 s through the app | 236.32 s isolated, 233.54 s through the app | 70.68 s isolated, 3.73 s warm |
+| Peak backend RSS | 19.07 GB during load, 12.05 GB steady (9.93 GB of it committed private) | 12.01 GB | 2.68 GB |
+| Registry projection | 12.1 GB, measured | 12.1 GB, measured | 2.8 GB, measured |
+| Live answer through `/v1/chat/completions` | 102 tokens, `finish_reason stop`, correct three-branch answer with every ChatML marker removed | 77 tokens, `finish_reason stop`, "The capital of France is Paris." | 4 tokens, `finish_reason stop`, "LiteResident" — it names the service from the system prompt |
+
+How to use them:
+
+- **Chat UI** — pick any of the three in the model menu under **Local models**; the app evicts the previous model and loads the new one. `qwen38-27b-cpu` remains the default.
+- **API** — send `"model": "gpt-oss:20b"` (or `deepseek-r1:14b`, `nemotron-mini:4b`) to `/v1/chat/completions`.
+- **Qoder** — add an OpenAI-compatible custom model with base URL `http://127.0.0.1:7777/v1`, any non-empty API key, and the model ID above. `ollama list` now also carries the three names, so Qoder's direct-Ollama path can reach them too, without LiteResident's guard.
+- **Ollama directly** — all three names answer through Ollama's own `/api/generate`, from the same blobs the inventory measured (see the table below). Ollama maps the whole model and does not stream shards, so check `ollama ps` and `ollama stop <model>` between them.
+
+Running the three through Ollama itself, 48-64 tokens, temperature 0.2, Ollama 0.40.21:
+
+| Model | Result |
+| --- | --- |
+| `nemotron-mini:4b` | 74.5 s total, 70.6 s of it load, `done_reason length`, 48 tokens, correct three-branch answer |
+| `deepseek-r1:14b` | 230.5 s total, 219.2 s of it load, `done_reason length`, 64 tokens — all 64 are chain of thought, so no answer text lands in the reply; the same prompt completes through LiteResident |
+| `gpt-oss:20b` | **fails on a stock server** with `HTTP 500: timed out waiting for llama-server to start` at 302.2 s, because Ollama's default load timeout is 300 s and this blob takes 331-340 s to map. Started with `OLLAMA_LOAD_TIMEOUT=1800`, the same request returned `done_reason stop` in 343.0 s: `- Executive / - Legislative / - Judicial` |
+
+`POST /api/stop` returns 404 on this Ollama build; `ollama stop <model>` is the way to release a model between runs.
+
+Two findings came out of the live runs. Both are fixed in code, not just recorded:
+
+1. **gpt-oss leaks its reasoning channel into the answer text.** Its reasoning is a ChatML channel, not a switch, and the pinned llama.cpp build leaves the transition tokens in `delta.content` even with `--reasoning off`, so a raw reply arrived as `...analysis...<|end|><|start|>assistant<|channel|>final<|message|>...answer...`. The new per-profile `scrub_chatml_markers` flag removes those markers from the streamed answer — including transitions split across fragments or broken by the newline the template emits — while leaving ordinary prose untouched. A regression test replays that fragmented transition, and the live run above reports no `<|` marker and no stray channel word in the answer.
+2. **A narrower mmap window does not save RAM for a model whose stream already fits it.** Re-benchmarking `gpt-oss:20b` at `shard_window_mib: 6144` left the peak working set unchanged at 19.07 GB and cut decode from 14.40 to 1.89 tokens/s, so `config/settings.yaml` keeps 11,264 MiB and the experiment is recorded there instead of being repeated. Its 19.07 GB load-time peak is also not a reservation: only 9.93 GB is committed private memory, and system-available RAM dipped to 0.43 GB during that load before recovering to 7.36 GB.
+
+Limits, stated plainly: `gpt-oss:20b` wants the machine largely to itself, and its thinking text still prefixes the answer because the model emits it as prose; `deepseek-r1:14b` shares one 4,096-token window between chain of thought and answer, so long reasoning crowds out the reply; `nemotron-mini:4b` is capped at 4,096 tokens by its own GGUF. None of the three is a default; `qwen38-27b-cpu` remains the everyday profile and `qwen4-35b-a3b-cpu` remains the largest artifact.
+
+## New in the 2026-12-06 build: Qwen4-35B-A3B
 
 **`qwen4-35b-a3b-cpu` was added on 2026-12-06** — imported, sharded, loaded, and measured, not merely listed. It is the largest artifact this build can run and the first 256-expert mixture-of-experts profile in the registry.
 
@@ -28,7 +70,7 @@ Limits, stated plainly: decode is memory-bandwidth bound, so fewer threads is fa
 
 ## Current status
 
-Implemented and verified: **the Qwen4-35B-A3B 256-expert MoE profile** (imported from a locally merged GGUF, sharded, and measured on this machine), native dense-layer runtime sharding for all twelve registered profiles (the eleven audited text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
+Implemented and verified: **three more Ollama profiles on this machine — `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b`** (pulled, inventoried, sharded, loaded, and measured on 2026-12-07), **the Qwen4-35B-A3B 256-expert MoE profile** (imported from a locally merged GGUF, sharded, and measured on this machine), native dense-layer runtime sharding for all fifteen registered profiles (the fourteen audited Ollama text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
 
 There is no whole-model inference fallback. Configuration validation rejects whole-model resident, deep-tier, registry, and fallback backend selections, including environment overrides. If the native runtime, sidecar artifacts, RAM projection, or shard-status handshake is unavailable, LiteResident fails closed instead of silently bypassing sharding. Automatic deep routing remains **disabled**.
 
@@ -56,7 +98,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Models, backends, and sharding
 
-- Twelve registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, and **`qwen4-35b-a3b-cpu`** (256-expert MoE, added 2026-12-06 — see [New in this build](#new-in-this-build-qwen4-35b-a3b)).
+- Fifteen registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, **`qwen4-35b-a3b-cpu`** (256-expert MoE, added 2026-12-06 — see [the 2026-12-06 build](#new-in-the-2026-12-06-build-qwen4-35b-a3b)), and **`gpt-oss:20b`**, **`deepseek-r1:14b`**, **`nemotron-mini:4b`** (added 2026-12-07 — see [New in this build](#new-in-this-build-three-more-ollama-models-gptoss-deepseek-r1-nemotron)).
 - A managed, patched `llama.cpp` runtime streams dense transformer-layer GGUF shards through a bounded Windows mmap window, so a 27B Q2 profile answers on a 32 GB machine.
 - Native runtime adoption across restarts: startup adopts an already-running shard server for the same artifact set instead of loading a second copy, and reaps a genuinely orphaned one.
 - Ollama and a self-started `llama-server` remain selectable backends in `config/settings.yaml`.
@@ -110,7 +152,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Verification
 
-- **649 passed, 1 skipped** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor.
+- **661 passed, 1 skipped** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -252,6 +294,31 @@ To import an existing local GGUF instead, use a path inside or outside the repos
 
 No GGUF is downloaded by this script, and model files are ignored by Git.
 
+Three profiles need no alias at all, because their registry names are the Ollama library names. Pull them only if you want them; together they are about 24 GB of downloads:
+
+```powershell
+ollama pull gpt-oss:20b        # 13,793,422,816 bytes, MXFP4, 20.9B MoE
+ollama pull deepseek-r1:14b    #  8,988,109,952 bytes, Q4_K_M reasoning distill
+ollama pull nemotron-mini:4b   #  2,697,386,784 bytes, Q4_K_M, the smallest fast profile
+```
+
+Only LiteResident needs these blobs; Ollama itself does not. Its default load timeout is 300 seconds and `gpt-oss:20b` takes 331-340 seconds to map on this machine, so a raw `ollama run gpt-oss:20b` fails with `HTTP 500: timed out waiting for llama-server to start` until the server is restarted with a larger value:
+
+```powershell
+$env:OLLAMA_LOAD_TIMEOUT = "1800"   # read by the ollama serve process, not by ollama run
+```
+
+The service is unaffected — it streams 11.46 GiB of layer shards through its own mmap window and loaded the same model in 104.38 s. See [docs/model_sharding.md](docs/model_sharding.md) for the measured direct-Ollama runs.
+
+After pulling, regenerate the inventory and the runtime sidecars, then restart the service so the registry reloads:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\inventory_shards.py --context 4096
+# With no --models argument this walks every registered profile, generating only the
+# artifact sets that are missing or stale.
+.\.venv\Scripts\python.exe scripts\generate_runtime_shards.py
+```
+
 ### 3. Build the native sharded runtime
 
 Clone llama.cpp at the exact pinned commit. The patch is checked before it is applied; the build helper refuses a dirty checkout, protected paths, non-CPU backends, and a nonempty build directory.
@@ -331,9 +398,11 @@ Unload other models first and stop the benchmark if Windows becomes unresponsive
 
 ## Supported native-sharded model profiles
 
-The local Ollama capability audit on 2026-11-28 found 14 installed names in 13 unique manifests. Eleven text-chat profiles that expose both completion and tools were registered in `config/models.yaml`; the 2026-11-29 addition of `llama3.1:8b-instruct-q6` brought the local store to 15 installed names in 14 unique manifests, and the 2026-12-06 direct-GGUF import of `qwen4-35b-a3b-cpu` brought it to 16 installed names in 15 unique manifests across twelve registered profiles. Every profile uses a 4,096-token context except `qwen4-35b-a3b-cpu`, whose profile carries 32,768; all use `num_gpu 0`, temperature `0.7`, top-p `0.8`, top-k `20`, a 512-token default answer budget, and thinking disabled. Thread counts come from `hardware.cpu_threads` (16) except `qwen4-35b-a3b-cpu`, whose profile pins 10. The default remains `qwen38-27b-cpu`.
+The local Ollama capability audit on 2026-11-28 found 14 installed names in 13 unique manifests. Eleven text-chat profiles that expose both completion and tools were registered in `config/models.yaml`; the 2026-11-29 addition of `llama3.1:8b-instruct-q6` brought the local store to 15 installed names in 14 unique manifests, the 2026-12-06 direct-GGUF import of `qwen4-35b-a3b-cpu` brought it to 16 installed names in 15 unique manifests across twelve registered profiles, and the 2026-12-07 Ollama pulls of `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` brought it to **19 installed names in 18 unique manifests across fifteen registered profiles**. Every profile uses a 4,096-token context except `qwen4-35b-a3b-cpu`, whose profile carries 32,768; all use `num_gpu 0`, temperature `0.7`, top-p `0.8`, top-k `20`, a 512-token default answer budget, and thinking disabled. Thread counts come from `hardware.cpu_threads` (16) except `qwen4-35b-a3b-cpu`, whose profile pins 10. The default remains `qwen38-27b-cpu`.
 
-`qwen4-35b-a3b-cpu` is registered from a locally merged GGUF rather than an Ollama model, and its chat-template tool syntax has not been exercised through the native runtime, so it is offered as a text profile only. The other eleven profiles come from the audited Ollama store.
+Of the three 2026-12-07 profiles, only `deepseek-r1:14b` deviates from the project-wide sampling defaults: it runs temperature `0.6` / top-p `0.95` with `thinking: true`, because the distill reasons before answering and has no switch to turn that off. `gpt-oss:20b` and `nemotron-mini:4b` keep `0.7` / `0.8` / top-k `20` with thinking disabled; `gpt-oss:20b` additionally sets `scrub_chatml_markers`.
+
+`qwen4-35b-a3b-cpu` is registered from a locally merged GGUF rather than an Ollama model, and its chat-template tool syntax has not been exercised through the native runtime, so it is offered as a text profile only. The other fourteen profiles come from the audited Ollama store.
 
 | Model ID | Intended use | Quantization | Projected RAM | Estimate provenance |
 | --- | --- | --- | ---: | --- |
@@ -349,12 +418,15 @@ The local Ollama capability audit on 2026-11-28 found 14 installed names in 13 u
 | `mashriram/sarvam-1:latest` | Multilingual text and tools | Q4_K_M | 3 GB | Conservative configured |
 | `llama3.1:8b-instruct-q6` | Meta instruction-tuned general option | Q6_K | 6.5 GB | Measured |
 | `qwen4-35b-a3b-cpu` | 256-expert MoE, largest streamed artifact | UD-IQ2_XXS | 11 GB | Measured |
+| `gpt-oss:20b` | OpenAI MoE reasoning model, fastest large profile here | MXFP4 | 12.1 GB | Measured |
+| `deepseek-r1:14b` | Reasoning distill (thinking stays on) | Q4_K_M | 12.1 GB | Measured |
+| `nemotron-mini:4b` | Smallest fast profile in the store | Q4_K_M | 2.8 GB | Measured |
 
 On 2026-12-06 `qwen4-35b-a3b-cpu` completed its own native-sharded verification: a 64-token request through the running app streamed a coherent three-point answer, truncated mid-sentence by the requested 64-token cap with `finish_reason length`, at 4.62 tokens/s, 15.8 s to first token, a 4.1 s warm load, and a 7.79 GiB peak backend working set. `/v1/shards/status` reported `capability=windows-native-layer-stream-v1`, 41 stream shards, 11,226,972,160 stream bytes, an 11,811,160,064-byte window, 10,740,170,752 bytes mapped, 40 misses, 40 maps, **zero evictions and zero failures** — the whole stream stays mapped once and every later shard access is a hit. Its benchmark sweep drove two configuration changes: the native mmap window went from 9,216 to 11,264 MiB (0.88 → 4.21 tokens/s, because Qwen4's 10.46 GiB stream was thrashing), and the profile pins 10 CPU threads, since decode is memory-bandwidth bound (5.62 tokens/s at 10, 5.17 at 12, 4.21 at 16, 3.51 at 20). Every non-Qwen4 stream is at most 8.40 GiB, so the wider window cannot change any other profile's eviction behavior. Qwen4 decodes faster than the `qwen38-27b-cpu` default did in the same native runtime (0.886 ± 0.063 to 1.84 tokens/s), but it is a much larger streamed artifact, so `qwen38-27b-cpu` remains the default.
 
 A third change came from the custom-model path: a client prompt scored at 4,588 tokens was refused by the 4,096-token window, so the Qwen4 profile alone now carries **32,768 tokens** (every other profile keeps 4,096). KV costs 83,968 bytes per token, so the wider window adds 2.24 GiB and the profile records an 11.0 GiB projection. Verified live after a clean restart: `llama-server` spawned with `--ctx-size 32768`, a 4,997-token request returned HTTP 200 (`finish_reason length`, 64 completion tokens) at 26.9 prompt tokens/s, 186.5 s to first token, 3.7 s load, a 9.34 GiB peak working set, and still `evictions=0, failures=0`. A 1,153-token probe measured 21.4 prompt tokens/s. Prefill is the constraint, not a setting: `--threads-batch 20` reached 22.2 tokens/s against 21.4 at 10, so the flag was rejected rather than added. Expect roughly three minutes of prompt processing per 5,000 tokens.
 
-These entries are **not claimed to have equal output quality**. Registration preserves the existing RAM admission, CPU-only request options, context limit, streaming-completeness checks, and bounded continuation behavior. On 2026-11-28, ten profiles completed a strict native-sharded smoke test with a short prompt, 4,096 context, 16 CPU threads, and the 512 MiB mmap window; `llama3.1:8b-instruct-q6` followed on 2026-11-29 and `qwen4-35b-a3b-cpu` on 2026-12-06, and the table below lists all twelve. Every run required nonempty text, backend token counts, exactly one final completion with `STOP`, the exact native capability and shard-byte handshake, zero failures, positive map/unmap activity, a bounded mapped window, the correct core-model identity, and clean shutdown.
+These entries are **not claimed to have equal output quality**. Registration preserves the existing RAM admission, CPU-only request options, context limit, streaming-completeness checks, and bounded continuation behavior. On 2026-11-28, ten profiles completed a strict native-sharded smoke test with a short prompt, 4,096 context, 16 CPU threads, and the 512 MiB mmap window; `llama3.1:8b-instruct-q6` followed on 2026-11-29, `qwen4-35b-a3b-cpu` on 2026-12-06, and `gpt-oss:20b`, `deepseek-r1:14b` and `nemotron-mini:4b` on 2026-12-07, and the table below lists all fifteen. Every run required nonempty text, backend token counts, exactly one final completion with `STOP`, the exact native capability and shard-byte handshake, zero failures, positive map/unmap activity, a bounded mapped window, the correct core-model identity, and clean shutdown.
 
 | Model ID | Stream shards | Stream bytes | Peak mapped bytes | Maps / unmaps | Completion tokens | Peak process RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -370,10 +442,15 @@ These entries are **not claimed to have equal output quality**. Registration pre
 | `mashriram/sarvam-1:latest` | 28 | 1,353,318,400 | 534,839,296 | 336 / 325 | 11 | 2.023 GB |
 | `llama3.1:8b-instruct-q6` | 32 | 5,727,322,112 | 5,727,322,112 | 32 / 0 | 67 | 6.39 GB |
 | `qwen4-35b-a3b-cpu` | 41 | 11,226,972,160 | 10,740,170,752 | 40 / 0 | 64 | 7.79 GB |
+| `gpt-oss:20b` | 24 | 11,464,605,696 | 11,464,605,696 | 24 / 0 | 102 | 19.07 GB |
+| `deepseek-r1:14b` | 48 | 7,906,787,328 | 7,906,787,328 | 48 / 0 | 77 | 12.01 GB |
+| `nemotron-mini:4b` | 32 | 1,604,321,280 | 1,604,321,280 | 32 / 0 | 4 | 2.68 GB |
 
 Mistral initially reached the 16-token smoke limit; its successful rerun used a 128-token budget and produced an irrelevant but complete blockchain explanation. Gemma's output began with a literal `<|turn>model` marker, and Sarvam emitted a literal `</s>` token; both completed cleanly. These observations concern output formatting or answer quality, not shard execution. The smoke tests establish runtime compatibility, not a quality ranking or representative throughput benchmark, and they do not justify lowering the conservative RAM projections. Benchmark a model on your own coding prompts before making it a daily default.
 
 `llama3.1:8b-instruct-q6` was verified separately on 2026-11-29 with the shipped 9 GiB window. The live service mapped all 32 layer shards (5,727,322,112 stream bytes; peak mapped bytes equal to the same total), recorded 32 maps, 0 unmaps, 0 failures, and 10,848 cache hits while producing a complete 67-token answer with `STOP`. A clean 16-thread benchmark of two 128-token runs measured 8.81 tokens/s mean throughput (9.40 tokens/s in the live request) and 6.39 GB peak process-tree RSS, so the registry records a measured, rounded-up 6.5 GB.
+
+The three 2026-12-07 profiles were verified the same way against the shipped 11,264 MiB window, and each mapped its whole stream once: `gpt-oss:20b` 24 shards / 11,464,605,696 bytes with 55,080 hits, `deepseek-r1:14b` 48 shards / 7,906,787,328 bytes with 20,544 hits, `nemotron-mini:4b` 32 shards / 1,604,321,280 bytes with 448 hits — in every case `maps = stream shards`, `unmaps = 0`, `evictions = 0`, `failures = 0`. Clean two-run benchmarks at 4,096 context and 16 threads measured 14.29-14.50, 5.69-5.80, and 19.21-19.31 tokens/s with peak process-tree RSS of 19.07 (load spike; 12.05 GB steady), 12.01, and 2.68 GB, so the registry records measured, rounded-up projections of 12.1, 12.1, and 2.8 GB. `gpt-oss:20b` also needed an output fix: the pinned runtime returned its ChatML channel transitions inside `delta.content`, so `scrub_chatml_markers` now strips them from the streamed answer, and the live request above completed with `STOP`, 102 tokens, and no marker text.
 
 The installed `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL` name points to the same manifest as `qwen38-27b-cpu`; it is not a separate selectable profile. The `llama3.1:8b-instruct-q6` profile was imported from the exact 6,596,011,424-byte bartowski GGUF whose SHA-256 matches the published Hugging Face LFS digest. Restart LiteResident after editing `config/models.yaml`, because the registry is loaded once at startup. The chat UI shows only registered models that are also installed in the selected backend.
 
@@ -631,7 +708,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **649 passed, 1 skipped**, including 46 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 29 performance-profiling tests, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, and 45 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports; the focused sharding, inventory, generator, backend, and registry files measured **189 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **661 passed, 1 skipped**, including 49 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 29 performance-profiling tests, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, and 45 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports; the focused sharding, inventory, generator, native-backend, and registry files measured **199 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"
@@ -702,7 +779,7 @@ For comparison, an earlier two-run whole-model check on this laptop with `qwen3.
 
 ## Native runtime sharding
 
-All twelve registered profiles use `llama_cpp_sharded`. The managed backend starts one CPU-only `llama-server.exe`, maps the core GGUF, and maps each dense-layer sidecar only while the native graph needs it. Windows reserve/placeholder APIs restore fixed virtual-address placeholders after eviction; a global byte-bounded LRU window caps mapped sidecars. Persistent graph leases reuse the current shard set across consecutive nodes, binary-search the sorted region registry, and synchronize extra mapping work only when the mapped set changes. RMS_NORM+MUL fusion leases both fused nodes before execution. Native tokenization, chat templates, sampling, tensor math, and SSE output remain llama.cpp behavior.
+All fifteen registered profiles use `llama_cpp_sharded`. The managed backend starts one CPU-only `llama-server.exe`, maps the core GGUF, and maps each dense-layer sidecar only while the native graph needs it. Windows reserve/placeholder APIs restore fixed virtual-address placeholders after eviction; a global byte-bounded LRU window caps mapped sidecars. Persistent graph leases reuse the current shard set across consecutive nodes, binary-search the sorted region registry, and synchronize extra mapping work only when the mapped set changes. RMS_NORM+MUL fusion leases both fused nodes before execution. Native tokenization, chat templates, sampling, tensor math, and SSE output remain llama.cpp behavior.
 
 This is **dense transformer-layer streaming**, not per-expert/MoE streaming. For a fused-expert model such as `qwen4-35b-a3b-cpu`, the lease unit is still one whole layer shard: the shard's byte range carries that layer's fused `*_exps` tensors for all 256 experts, so leasing the layer streams every expert at once and leasing a single expert is not implemented. The inventory records the expert ranges as measured `moe_expert` shards so the RAM ledger and status API can report those bytes separately. The native `/shards/status` handshake must report `capability=windows-native-layer-stream-v1`, `runtime_attached=true`, the expected stream-shard count and byte total, the exact configured mmap window, zero failures, and the exact loaded core path before startup succeeds. Completion additionally requires positive map activity and peak mapped bytes within that window. `/v1/shards/status` exposes hits, misses, maps, unmaps, evictions, mapped/peak bytes, process working set, stream bytes, and model identity. The Python `ModelShardManager` can additionally expose its synthetic telemetry, but it does not execute chat.
 
@@ -739,7 +816,7 @@ With `OLLAMA_MODELS` pointed at an installed blob store:
   --context 8 --token-interval-ms 0 --show-shard-outputs
 ```
 
-The validated inventory covers 16 names in 15 manifests and 883 shard ranges over 109,819,243,072 bytes. `qwen4-35b-a3b-cpu` contributes 83 **measured** expert ranges because its GGUF declares `expert_count = 256`; every other installed model still exposes dense blocks only, so expert routing that is not declared by a header stays hypothetical and is marked `synthetic`. Simulation streams one result for every leased shard, continues after individual shard read or digest failures, and accepts a final completion only after complete delivery is validated; benchmark request failures are recorded without dropping later requests. On 2026-11-27, all 13 model groups and all 1,300 planned responses passed the synthetic completeness gate; resident-plus-retrieval delivered 1.2792x–2.0238x the full-RAM baseline's projected capability per accounted GiB while selected p95 stayed below 85 ms. These are **system simulations, not model-quality or real inference benchmarks**.
+The validated inventory covers 19 names in 18 manifests and 1,087 shard ranges over 136,711,211,072 bytes, of which 956 ranges are dense-layer and 131 are measured expert ranges. `qwen4-35b-a3b-cpu` contributes 83 of those because its GGUF declares `expert_count = 256`, and `gpt-oss:20b` contributes 48 because its GGUF declares 32 routed experts in each of 24 blocks; every other installed model still exposes dense blocks only, so expert routing that is not declared by a header stays hypothetical and is marked `synthetic`. Simulation streams one result for every leased shard, continues after individual shard read or digest failures, and accepts a final completion only after complete delivery is validated; benchmark request failures are recorded without dropping later requests. On 2026-11-27, all 13 model groups and all 1,300 planned responses passed the synthetic completeness gate; resident-plus-retrieval delivered 1.2792x–2.0238x the full-RAM baseline's projected capability per accounted GiB while selected p95 stayed below 85 ms. These are **system simulations, not model-quality or real inference benchmarks**.
 
 Start the service and inspect `http://127.0.0.1:8000/v1/shards/status` for inventory and accounting status. See [the sharding design and measured results](docs/model_sharding.md) for the RAM invariant, validation rules, success criterion, CLI options, and limitations.
 

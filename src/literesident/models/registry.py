@@ -53,6 +53,7 @@ class ModelSpec(BaseModel):
     max_tokens: int | None = Field(None, ge=1)
     thinking: bool | None = None
     cpu_threads: int | None = Field(None, ge=1)
+    scrub_chatml_markers: bool = False
     notes: str | None = None
 
     @property

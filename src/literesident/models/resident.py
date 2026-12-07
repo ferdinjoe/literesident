@@ -1,6 +1,7 @@
 """Resident model orchestration, backend fallback, and generation telemetry."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import nullcontext
 from typing import Any
@@ -150,6 +151,49 @@ class _ContinuationFilter:
         if len(stripped) >= 12 and stripped in self._seen_lines:
             return None
         return line
+
+
+#: gpt-oss writes its reasoning into a ChatML channel, and the pinned llama.cpp build leaves the
+#: channel-transition tokens in ``delta.content`` rather than a reasoning field even with
+#: ``--reasoning off``, so a reply arrives as ``...analysis...<|end|><|start|>assistant
+#: <|channel|>final<|message|>...answer``.  The pieces reach us in separate stream fragments,
+#: sometimes with the newline the template emits between them, so the whitespace inside a
+#: transition is tolerated here.
+_CHATML_TRANSITION = re.compile(
+    r"<\|start\|>\s*[A-Za-z]*\s*<\|channel\|>\s*[A-Za-z]*\s*<\|message\|>"
+)
+_CHATML_TOKEN = re.compile(
+    r"<\|start\|>\s*(?:assistant|system|user)?"
+    r"|<\|channel\|>\s*(?:analysis|final|commentary)?"
+    r"|<\|message\|>"
+    r"|<\|end\|>"
+)
+#: A tail made only of marker characters may still grow into a marker, so it is held back
+#: instead of being emitted as prose.  Anything else cannot continue a marker.
+_CHATML_TAIL = re.compile(r"<[|A-Za-z>\s]{0,80}$")
+
+
+class _ChatMLScrubber:
+    """Removes ChatML channel markup from a stream without holding back ordinary prose."""
+
+    def __init__(self) -> None:
+        self._pending = ""
+
+    def feed(self, text: str) -> str:
+        self._pending += text
+        held = _CHATML_TAIL.search(self._pending)
+        cut = len(self._pending) - (len(held.group(0)) if held else 0)
+        emitted, self._pending = self._pending[:cut], self._pending[cut:]
+        return self._clean(emitted)
+
+    def finish(self) -> str:
+        emitted, self._pending = self._pending, ""
+        return self._clean(emitted)
+
+    @staticmethod
+    def _clean(text: str) -> str:
+        return _CHATML_TOKEN.sub("\n", _CHATML_TRANSITION.sub("\n", text))
+
 
 
 def _add_optional(left: int | float | None, right: int | float | None) -> int | float | None:
@@ -536,6 +580,12 @@ class ResidentModel:
             produced_text = False
             completion: StreamEvent | None = None
             answer_parts: list[str] = []
+            selected_spec = self._registry.get(model_name)
+            scrubber = (
+                _ChatMLScrubber()
+                if selected_spec is not None and selected_spec.scrub_chatml_markers
+                else None
+            )
             continuation_filter = (
                 _ContinuationFilter(request.context[-1].content)
                 if _is_continuation_prompt(prompt)
@@ -568,6 +618,10 @@ class ResidentModel:
                                 text = event.text
                                 if text:
                                     produced_text = True
+                                if scrubber is not None:
+                                    text = scrubber.feed(text)
+                                    if event.done:
+                                        text += scrubber.finish()
                                 if continuation_filter is not None:
                                     text = continuation_filter.feed(text)
                                     if event.done:

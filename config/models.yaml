@@ -249,3 +249,83 @@ models:
       token, so 32,768 tokens adds 2.24 GiB over the 4,096-token measurement, which is
       why the projection is 11.0 GiB (8.05 measured + 2.24 KV growth, rounded up). This
       stays inside the 20 GiB budget and keeps min_free_after_load_gb at 2 GiB.
+
+  nemotron-mini:4b:
+    role: resident
+    backend: llama_cpp_sharded
+    source: nemotron-mini:4b
+    quantization: Q4_K_M
+    context_tokens: 4096
+    estimated_ram_gb: 2.8
+    estimate_source: measured
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+    max_tokens: 512
+    thinking: false
+    notes: >
+      NVIDIA Nemotron-Mini 4B Instruct (Minitron 4B distill, nemotron architecture, 4.19B
+      parameters, 32 blocks, 24 attention heads with 8 KV heads). Pulled from the Ollama
+      library on 2026-12-07 as a 2,697,386,784-byte Q4_K_M blob. Runtime shards are one
+      1,093,833,536-byte core (token embeddings plus output head)
+      and 32 stream shards of 54,165,504 bytes, 1.49 GiB streamed in total. Measured on
+      2026-12-07 at 4,096 context with 16 CPU threads over two 64-token runs: 2.68 GB peak
+      process-tree RSS, rounded up to 2.8 GB, 19.21-19.31 tokens/s, 0.346 s to first token,
+      and a 70.68 s cold load (3.73 s once resident). The native context is 4,096 tokens, so
+      this profile cannot be widened.
+
+  deepseek-r1:14b:
+    role: resident
+    backend: llama_cpp_sharded
+    source: deepseek-r1:14b
+    quantization: Q4_K_M
+    context_tokens: 4096
+    estimated_ram_gb: 12.1
+    estimate_source: measured
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+    max_tokens: 512
+    thinking: true
+    notes: >
+      DeepSeek-R1-Distill-Qwen-14B (qwen2 architecture, 14.77B parameters, 48 blocks, 40
+      attention heads with 8 KV heads), pulled from the Ollama library on 2026-12-07 as an
+      8,988,109,952-byte Q4_K_M blob. Its 131,072-token native context is budgeted down to
+      the project-wide 4,096 tokens because the model reasons before answering, so the
+      chain of thought and the visible answer share the same window. Runtime shards are one
+      core plus 48 stream shards, 7.36 GiB streamed with a 166.4 MiB largest shard. Measured
+      on 2026-12-07 at 4,096 context with 16 CPU threads over two 64-token runs: 12.01 GB
+      peak process-tree RSS, rounded up to 12.1 GB, 5.69-5.80 tokens/s, and a 236.32 s cold
+      load.
+
+  gpt-oss:20b:
+    role: resident
+    backend: llama_cpp_sharded
+    source: gpt-oss:20b
+    quantization: MXFP4
+    context_tokens: 4096
+    estimated_ram_gb: 12.1
+    estimate_source: measured
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+    max_tokens: 512
+    thinking: false
+    scrub_chatml_markers: true
+    notes: >
+      OpenAI gpt-oss-20b (gpt-oss architecture, 20.91B parameters in 24 blocks, 32 routed
+      experts with 4 active, MXFP4 weights and BF16 attention), pulled from the Ollama
+      library on 2026-12-07 as a 13,793,422,816-byte blob. Reasoning is a ChatML channel
+      rather than a switch, so a reply can carry an analysis channel before the final one.
+      Runtime shards are one 2,330,310,112-byte core and 24 stream shards of 477,691,904
+      bytes, 10.68 GiB streamed, so the whole stream set fits the 11,264 MiB window and stays
+      resident. Measured on 2026-12-07 at 4,096 context with 16 CPU threads over two 64-token
+      runs: 12.05 GB steady process-tree RSS, rounded up to 12.1 GB, 14.29-14.50 tokens/s, and
+      a 427.35 s cold load. Two caveats are measured rather than assumed. First, load-time
+      peak working set is 19.07 GB, of which only 9.93 GB is committed private memory; the
+      rest is the shard page cache Windows reclaims, and system-available RAM dipped to 0.43 GB
+      during that load before recovering to 7.36 GB. Treat this profile as needing the machine
+      largely to itself. Narrowing the window does not help: at shard_window_mib 6144 the peak
+      was unchanged at 19.07 GB and throughput fell from 14.40 to 1.89 tokens/s. Second, the
+      pinned llama.cpp build leaves the channel-transition tokens in delta.content even with
+      --reasoning off, so scrub_chatml_markers removes them from the answer.

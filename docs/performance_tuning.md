@@ -182,6 +182,18 @@ and preserve `min_free_after_load_gb`. A host that cannot spare that memory
 should keep the 512 MiB default and accept lower speed; a page file or RAM disk
 is not a substitute for resident memory.
 
+`gpt-oss:20b`, added 2026-12-07, is the second measured case for both halves of
+that rule. Its 10.68 GiB stream needs the full 11,264 MiB window: cutting the
+window to 6,144 MiB left the load-time peak working set unchanged at 19.07 GB
+while decode fell from 14.40 to 1.89 tokens/s, so a narrower window buys no RAM
+and costs an order of magnitude of speed. Reading the peak alone would also
+overstate its cost — of that 19.07 GB working set, 9.93 GB is committed private
+memory and the rest is the shard page cache Windows reclaims under pressure
+(available RAM dipped to 0.43 GB during the cold load and recovered to 7.36 GB).
+Compare `process_private_working_set_bytes` with
+`process_peak_working_set_bytes` in `/v1/shards/status` before treating a peak as
+a reservation.
+
 ## Bottleneck classification
 
 `assess_bottleneck` evaluates the averaged run in this order and returns its
