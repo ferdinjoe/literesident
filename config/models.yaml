@@ -1,83 +1,33 @@
 # Model registry: the RAM guard's source of truth for how much memory a model needs.
 #
-<<<<<<< HEAD
 # estimated_ram_gb is the projected resident size on CPU at context_tokens, i.e.
 # weights + KV cache + compute buffers. The guard refuses to load a model when it
 # cannot establish that the projection fits, so:
-=======
-# Only Qwen-family profiles are registered here. Each entry declares the fields the
-# runtime needs: role, backend, source, quantization, context_tokens, estimated_ram_gb,
-# estimate_source, temperature, top_p, top_k, max_tokens and thinking, plus an optional
-# cpu_threads pin.
-#
-# estimated_ram_gb is the projected resident size on CPU at context_tokens, i.e. weights
-# + KV cache + compute buffers. The guard refuses to load a model when it cannot
-# establish that the projection fits, so:
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 #
 #   estimated_ram_gb given  -> used as-is (estimate_source says where it came from)
 #   estimated_ram_gb null   -> the guard multiplies the model's on-disk size, as
 #                              reported by the backend, by hardware.ram_estimate_overhead
 #
-<<<<<<< HEAD
 # A measured value beats a guess. `literesident ask --json` and scripts/benchmark.py
 # print backend_rss_gb and peak_backend_rss_gb for the model they ran; copy the peak
 # (rounded up a little) into estimated_ram_gb and set estimate_source: measured.
-<<<<<<< HEAD
-=======
-# estimate_source is one of:
-#   measured    observed peak backend RSS on this machine, rounded up
-#   configured  a deliberate conservative value typed by hand
-#   remote      a cloud provider runs it, so this machine reserves nothing
-#
-# A measured value beats a guess. `qwencpu ask --json` and scripts/benchmark.py print
-# backend_rss_gb and peak_backend_rss_gb for the model they ran; copy the peak (rounded up
-# a little) into estimated_ram_gb and set estimate_source: measured.
-#
-# An optional `cpu_threads` pins the native thread count for one profile; without it the
-# profile uses hardware.cpu_threads. Set it only from a measured sweep, because more
-# threads are not always faster: Qwen4-35B-A3B decodes at 5.62 tokens/s on 10 threads but
-# 5.17 on 12, 4.21 on 16 and 3.51 on 20, since its decode is limited by memory bandwidth
-# rather than by cores.
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
 #
 # An optional `cpu_threads` pins the native thread count for one profile; without it
 # the profile uses hardware.cpu_threads. Set it only from a measured sweep, because
 # more threads are not always faster: Qwen4-35B-A3B decodes at 5.62 tokens/s on 10
 # threads but 5.17 on 12, 4.21 on 16 and 3.51 on 20, since its decode is limited by
 # memory bandwidth rather than by cores.
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 models:
   qwen3.5:4b:
     role: resident
-<<<<<<< HEAD
-<<<<<<< HEAD
-    backend: ollama
-=======
     backend: llama_cpp_sharded
     source: qwen3.5:4b
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    backend: llama_cpp_sharded
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 3.8
     estimate_source: measured
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-    temperature: 0.7
-    top_p: 0.8
-    top_k: 20
-    max_tokens: 512
     thinking: false
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    thinking: false
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     notes: >
       Measured on 2026-11-27 at 4096 context with 8 CPU threads: 3.62 GB peak
       process-tree RSS across two 64-token runs, rounded up to 3.8 GB. The model has
@@ -85,15 +35,7 @@ models:
 
   qwen38-27b-cpu:
     role: resident
-<<<<<<< HEAD
-<<<<<<< HEAD
-    backend: ollama
-=======
     backend: llama_cpp_sharded
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    backend: llama_cpp_sharded
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     source: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL
     quantization: UD-Q2_K_XL
     context_tokens: 4096
@@ -105,24 +47,16 @@ models:
     max_tokens: 512
     thinking: false
     notes: >
-<<<<<<< HEAD
       Verified Qwen3.8-27B conversion selected for CPU response speed. The published
       UD-Q2_K_XL weight file is 9.95 GB. Measured on 2026-11-27 at 4096 context with 16
       CPU threads: 11.35 GB peak process-tree RSS across two 64-token runs, rounded up
       to 11.5 GB. Eight- and twelve-thread runs peaked at the same level. Do not add the
       separate MTP head by default.
-<<<<<<< HEAD
-=======
-      Default resident model and the verified Qwen3.8-27B conversion selected for CPU
-      response speed. The published UD-Q2_K_XL weight file is 9.95 GB. Measured on
-      2026-11-27 at 4096 context with 16 CPU threads: 11.35 GB peak process-tree RSS
-      across two 64-token runs, rounded up to 11.5 GB. Eight- and twelve-thread runs
-      peaked at the same level. Do not add the separate MTP head by default.
 
-  qwen2.5:14b:
+  qwen2.5-coder:14b:
     role: resident
     backend: llama_cpp_sharded
-    source: qwen2.5:14b
+    source: qwen2.5-coder:14b
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 12.0
@@ -134,8 +68,8 @@ models:
     thinking: false
     notes: >
       Conservative configured projection for the installed Q4_K_M artifact at 4096
-      context. General text-and-tool option; output quality has not been benchmarked
-      against the default Qwen3.8 profile.
+      context. Code-specialized option for Qoder; output quality has not been
+      benchmarked against the default Qwen3.8 profile.
 
   qwen2.5-coder:7b:
     role: resident
@@ -154,56 +88,11 @@ models:
       Conservative configured projection for the installed Q4_K_M artifact at 4096
       context. A CPU-only 24-token smoke test completed and unloaded cleanly on
       2026-11-28; this verifies runtime compatibility, not comparative answer quality.
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-
-  qwen2.5-coder:14b:
-    role: resident
-    backend: llama_cpp_sharded
-<<<<<<< HEAD
-    source: qwen2.5-coder:14b
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-    quantization: Q4_K_M
-    context_tokens: 4096
-    estimated_ram_gb: 12.0
-    estimate_source: configured
-    temperature: 0.7
-    top_p: 0.8
-    top_k: 20
-    max_tokens: 512
-    thinking: false
-    notes: >
-      Conservative configured projection for the installed Q4_K_M artifact at 4096
-      context. Code-specialized option for Qoder; output quality has not been
-      benchmarked against the default Qwen3.8 profile.
-
-<<<<<<< HEAD
-  qwen3:14b:
-    role: resident
-    backend: llama_cpp_sharded
-    source: qwen3:14b
-=======
-  qwen2.5-coder:7b:
-    role: resident
-    backend: llama_cpp_sharded
-    quantization: Q4_K_M
-    context_tokens: 4096
-    estimated_ram_gb: 6.0
-    estimate_source: configured
-    temperature: 0.7
-    top_p: 0.8
-    top_k: 20
-    max_tokens: 512
-    thinking: false
-    notes: >
-      Conservative configured projection for the installed Q4_K_M artifact at 4096
-      context. A CPU-only 24-token smoke test completed and unloaded cleanly on
-      2026-11-28; this verifies runtime compatibility, not comparative answer quality.
 
   mashriram/sarvam-1:latest:
     role: resident
     backend: llama_cpp_sharded
+    source: mashriram/sarvam-1:latest
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 3.0
@@ -220,6 +109,7 @@ models:
   mistral:7b:
     role: resident
     backend: llama_cpp_sharded
+    source: mistral:7b
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 6.0
@@ -237,6 +127,7 @@ models:
   gemma4:e4b:
     role: resident
     backend: llama_cpp_sharded
+    source: gemma4:e4b
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 13.0
@@ -254,7 +145,7 @@ models:
   qwen3:14b:
     role: resident
     backend: llama_cpp_sharded
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
+    source: qwen3:14b
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 12.0
@@ -268,11 +159,10 @@ models:
       Conservative configured projection for the installed Q4_K_M artifact at 4096
       context. General text-and-tool option with the hidden thinking phase disabled.
 
-<<<<<<< HEAD
-=======
   phi4-mini:latest:
     role: resident
     backend: llama_cpp_sharded
+    source: phi4-mini:latest
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 4.0
@@ -290,6 +180,7 @@ models:
   qwen2.5:14b:
     role: resident
     backend: llama_cpp_sharded
+    source: qwen2.5:14b
     quantization: Q4_K_M
     context_tokens: 4096
     estimated_ram_gb: 12.0
@@ -325,7 +216,6 @@ models:
       context with 16 CPU threads: 6.39 GB peak process-tree RSS across two 128-token
       runs, rounded up to 6.5 GB.
 
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   qwen4-35b-a3b-cpu:
     role: resident
     backend: llama_cpp_sharded
@@ -341,28 +231,6 @@ models:
     thinking: false
     cpu_threads: 10
     notes: >
-<<<<<<< HEAD
-      Opt-in Qwen4-35B-A3B, a 256-expert MoE with 41 layers (30 recurrent, 11
-      full-attention) and a lazily-read 10.7 GiB per-layer embedding table. Imported on
-      2026-12-06 as the two-part UD-IQ2_XXS split from unsloth/Qwen4-35B-A3B-GGUF,
-      merged locally into one 23,396,782,240-byte GGUF with SHA-256
-      70ea5163251383104e2010cfbc793bbf0fd6ab0a27df834a2925f9472109c346 and inventoried
-      through the --gguf route, which leaves the Ollama store untouched. Runtime shards
-      are one 11.34 GiB core plus 41 stream shards totalling 10.46 GiB, so the native
-      mmap window is 11,264 MiB to hold the whole stream at once; that window is an
-      upper bound and every other registered stream is smaller, so no other profile
-      changes behavior. Measured peak backend working set is 8.05 GiB, recorded here as
-      9.0 GiB, rounded to 11.0 GiB after the KV growth below. Decode is
-      memory-bandwidth bound, so this profile pins 10 CPU threads: 5.62 tokens/s at 10,
-      5.17 at 12, 4.21 at 16, 3.51 at 20, and only 0.88 when the smaller window thrashed
-      the stream. Context is 32,768 tokens rather than the project-wide 4,096: the
-      client path needs to accept 4,588-token prompts that the 4,096 window refused. KV
-      costs 83,968 bytes per token, so 32,768 tokens adds 2.24 GiB over the 4,096-token
-      measurement, which is why the projection is 11.0 GiB (8.05 measured + 2.24 KV
-      growth, rounded up). This stays inside the 20 GiB budget and keeps
-      min_free_after_load_gb at 2 GiB.
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
       Qwen4-35B-A3B, a 256-expert MoE with 41 layers (30 recurrent, 11 full-attention)
       and a lazily-read 10.7 GiB per-layer embedding table. Imported on 2026-12-06 as
       the two-part UD-IQ2_XXS split from unsloth/Qwen4-35B-A3B-GGUF, merged locally
@@ -381,4 +249,3 @@ models:
       token, so 32,768 tokens adds 2.24 GiB over the 4,096-token measurement, which is
       why the projection is 11.0 GiB (8.05 measured + 2.24 KV growth, rounded up). This
       stays inside the 20 GiB budget and keeps min_free_after_load_gb at 2 GiB.
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

@@ -3,14 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
 import re
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-import re
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 import socket
 import subprocess
 import sys
@@ -22,11 +15,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 #: Only what the browser fetches by itself while painting the page. A missing download link is a
 #: dead button, not a blank UI, so anchors stay out of this set.
 LOADING_ASSET = re.compile(
@@ -75,10 +63,6 @@ def broken_assets(port: int) -> list[str]:
             broken.append(path)
     return broken
 
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 def probe(port: int) -> bool:
     try:
@@ -111,19 +95,12 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
-<<<<<<< HEAD
     parser = argparse.ArgumentParser(description="Start LiteResident and open its chat UI.")
-=======
-    parser = argparse.ArgumentParser(description="Start Qwen CPU and open its chat UI.")
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     parser.add_argument("--port", type=int, default=7777)
     args = parser.parse_args()
     url = f"http://127.0.0.1:{args.port}/"
 
     if probe(args.port):
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
         missing = broken_assets(args.port)
         if missing:
             binary = "literesident.exe" if os.name == "nt" else "literesident"
@@ -141,52 +118,21 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         print(f"LiteResident is already running. Opening {url}", flush=True)
-=======
-        missing = broken_assets(args.port)
-        if missing:
-            binary = "qwencpu.exe" if os.name == "nt" else "qwencpu"
-            keep = (
-                f"{ROOT / '.venv' / 'Scripts' / binary} serve --host 127.0.0.1 "
-                f"--port {args.port + 1}"
-            )
-            print(
-                f"Port {args.port} is held by a Qwen CPU started before this UI was built, so "
-                f"it cannot serve {', '.join(missing)}. The page would load with no layout and no "
-                "controls.\n"
-                "Stop that server (Ctrl+C in its window) and run this again. Restarting costs no "
-                "model loading time: startup adopts the native runtime already on this machine.\n"
-                f"Or keep it and open this build elsewhere: {keep}",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"Qwen CPU is already running. Opening {url}", flush=True)
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
         webbrowser.open(url)
         return 0
 
     if port_is_open(args.port):
         print(
-<<<<<<< HEAD
             f"Port {args.port} is already in use by a non-LiteResident service.",
-=======
-            f"Port {args.port} is already in use by a non-Qwen CPU service.",
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
             file=sys.stderr,
         )
         return 1
 
     env = os.environ.copy()
-<<<<<<< HEAD
     env["LITERESIDENT__RESIDENT_MODEL__MODEL_NAME"] = "qwen38-27b-cpu"
     env["LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND"] = "none"
     executable = ROOT / ".venv" / "Scripts" / "literesident.exe"
-=======
-    env["QWENCPU__RESIDENT_MODEL__MODEL_NAME"] = "qwen38-27b-cpu"
-    env["QWENCPU__RESIDENT_MODEL__FALLBACK_BACKEND"] = "none"
-    executable = ROOT / ".venv" / "Scripts" / "qwencpu.exe"
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     process = subprocess.Popen(
         [
             str(executable),
@@ -205,11 +151,7 @@ def main() -> int:
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 print(
-<<<<<<< HEAD
                     f"LiteResident exited before becoming ready (code {process.returncode}).",
-=======
-                    f"Qwen CPU exited before becoming ready (code {process.returncode}).",
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
                     file=sys.stderr,
                 )
                 return process.returncode or 1
@@ -220,17 +162,10 @@ def main() -> int:
                 try:
                     return process.wait()
                 except KeyboardInterrupt:
-<<<<<<< HEAD
                     print("\nStopping LiteResident.", flush=True)
                     return 130
             time.sleep(0.25)
         print("LiteResident did not become ready within 30 seconds.", file=sys.stderr)
-=======
-                    print("\nStopping Qwen CPU.", flush=True)
-                    return 130
-            time.sleep(0.25)
-        print("Qwen CPU did not become ready within 30 seconds.", file=sys.stderr)
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
         return 1
     finally:
         stop_process(process)

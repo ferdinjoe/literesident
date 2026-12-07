@@ -5,21 +5,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-UI_DIR = ROOT / "src" / "qwencpu" / "ui"
-=======
 UI_DIR = ROOT / "src" / "literesident" / "ui"
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 UI_SOURCE = "\n".join(
     (UI_DIR / name).read_text(encoding="utf-8")
     for name in ("index.html", "app.js", "app.css")
 )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 NODE = shutil.which("node") or shutil.which("node.exe")
 
 NODE_HARNESS = r"""
@@ -27,21 +17,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-const html = fs.readFileSync(process.argv[1], 'utf8');
-const scenarioName = process.argv[2];
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 const html = [process.argv[1], process.argv[2], process.argv[3]]
   .map((file) => fs.readFileSync(file, 'utf8'))
   .join(String.fromCharCode(10));
 const scenarioName = process.argv[4];
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 function extractFunction(name) {
   const markers = [
@@ -68,22 +47,11 @@ const contentEvent = text => `data: ${JSON.stringify({
 const finalEvent = reason => `data: ${JSON.stringify({
   choices: [{ delta: {}, finish_reason: reason }],
   usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-<<<<<<< HEAD
   literesident: { stats: {
     backend: 'fake',
     prompt_tokens: 3,
     completion_tokens: 1,
-<<<<<<< HEAD
-=======
-  qwencpu: { stats: {
-    backend: 'fake',
-    prompt_tokens: 3,
-    completion_tokens: 1,
     token_counts: 'backend',
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    token_counts: 'backend',
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     total_latency_s: 1,
     tokens_per_second: 1,
     backend_tokens_per_second: 1,
@@ -97,19 +65,10 @@ const incompleteFinal = `data: ${JSON.stringify({
   choices: [{ delta: {}, finish_reason: 'stop' }],
   usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
 })}\n\n`;
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-const estimatedFinal = `data: ${JSON.stringify({
-  choices: [{ delta: {}, finish_reason: 'stop' }],
-  usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
-  qwencpu: { stats: {
-=======
 const estimatedFinal = `data: ${JSON.stringify({
   choices: [{ delta: {}, finish_reason: 'stop' }],
   usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
   literesident: { stats: {
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend: 'fake',
     prompt_tokens_estimated: 5,
     completion_tokens: 2,
@@ -121,11 +80,7 @@ const estimatedFinal = `data: ${JSON.stringify({
 const flaggedFinal = `data: ${JSON.stringify({
   choices: [{ delta: {}, finish_reason: 'stop' }],
   usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-<<<<<<< HEAD
-  qwencpu: {
-=======
   literesident: {
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     tokens: {
       input_tokens: 11,
       output_tokens: 4,
@@ -147,11 +102,7 @@ const flaggedFinal = `data: ${JSON.stringify({
 const trimmedFinal = `data: ${JSON.stringify({
   choices: [{ delta: {}, finish_reason: 'stop' }],
   usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-<<<<<<< HEAD
-  qwencpu: {
-=======
   literesident: {
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     context_trimmed: 16,
     stats: {
       backend: 'fake',
@@ -185,21 +136,12 @@ const nativeShardScenarios = {
     expected: { loading: false, active: false, fault: true },
   },
 };
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 const scenarios = {
   valid_stop: {
     parts: [contentEvent('Hello'), finalEvent('stop'), doneEvent],
     content: 'Hello',
     finishReason: 'stop',
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     expectedTokens: {
       input_tokens: 3,
       output_tokens: 1,
@@ -207,21 +149,12 @@ const scenarios = {
       input_source: 'backend',
       output_source: 'backend',
     },
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   },
   valid_stop_fragmented: {
     parts: fragmented,
     content: 'Hello',
     finishReason: 'stop',
   },
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   estimated_token_counts: {
     parts: [contentEvent('Hello'), estimatedFinal, doneEvent],
     content: 'Hello',
@@ -252,10 +185,6 @@ const scenarios = {
     finishReason: 'stop',
     expectedTrimmed: 16,
   },
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   continued_stats: {
     parts: [contentEvent(' world'), finalEvent('stop'), doneEvent],
     content: ' world',
@@ -263,14 +192,7 @@ const scenarios = {
     previousStats: {
       prompt_tokens: 3,
       completion_tokens: 2,
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
       token_counts: 'backend',
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-      token_counts: 'backend',
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
       total_latency_s: 2,
       tokens_per_second: 1,
       backend_tokens_per_second: 1,
@@ -285,43 +207,6 @@ const scenarios = {
       load_latency_s: 0.5,
       peak_backend_rss_gb: 10,
     },
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-    expectedTokens: {
-      input_tokens: 6,
-      output_tokens: 3,
-      total_tokens: 9,
-      input_source: 'backend',
-      output_source: 'backend',
-    },
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-  },
-  length_limit: {
-    responses: [
-      [contentEvent('Hello'), finalEvent('length'), doneEvent],
-      [contentEvent(' world'), finalEvent('stop'), doneEvent],
-    ],
-    content: 'Hello world',
-    finishReason: 'stop',
-    requestCount: 2,
-    expectedStats: {
-      prompt_tokens: 6,
-      completion_tokens: 2,
-      total_latency_s: 2,
-      tokens_per_second: 1,
-    },
-  },
-  unclosed_fence: {
-    responses: [
-      [contentEvent("```python\nprint('hello')"), finalEvent('stop'), doneEvent],
-      [contentEvent('\n```\nDone.'), finalEvent('stop'), doneEvent],
-    ],
-    content: "```python\nprint('hello')\n```\nDone.",
-    finishReason: 'stop',
-<<<<<<< HEAD
-    error: /unfinished code block/,
-=======
     expectedTokens: {
       input_tokens: 6,
       output_tokens: 3,
@@ -352,8 +237,6 @@ const scenarios = {
     ],
     content: "```python\nprint('hello')\n```\nDone.",
     finishReason: 'stop',
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     requestCount: 2,
   },
   multiple_length_segments: {
@@ -389,10 +272,6 @@ const scenarios = {
     content: 'Hello',
     error: /without adding new content/,
     requestCount: 2,
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   },
   missing_done: {
     parts: [contentEvent('Hello'), finalEvent('stop')],
@@ -435,11 +314,6 @@ const scenarios = {
     checkLock: false,
     error: /backend offline/,
   },
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   validation_422: {
     parts: [
       '{"error":{"message":"messages: List should have at least 1 item",' +
@@ -466,10 +340,6 @@ const scenarios = {
     content: 'Hello',
     finishReason: 'stop',
   },
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   wrong_content_type: {
     parts: ['not an event stream'],
     contentType: 'text/plain',
@@ -478,26 +348,10 @@ const scenarios = {
 };
 
 async function main() {
-<<<<<<< HEAD
-<<<<<<< HEAD
-  if (scenarioName === 'continuation_prompt') {
-    const isContinuationPrompt = new Function(
-      `${extractFunction('isContinuationPrompt')}; return isContinuationPrompt;`
-    )();
-    assert.equal(isContinuationPrompt(' Continue Answer '), true);
-    assert.equal(isContinuationPrompt('keep going'), true);
-    assert.equal(isContinuationPrompt('explain continuity'), false);
-=======
   if (scenarioName === 'usage_helpers') {
     const formatUsageNumber = new Function(
       `${extractFunction('formatUsageNumber')}; return formatUsageNumber;`
     )();
-=======
-  if (scenarioName === 'usage_helpers') {
-    const formatUsageNumber = new Function(
-      `${extractFunction('formatUsageNumber')}; return formatUsageNumber;`
-    )();
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     const usagePeriod = new Function(
       `${extractFunction('usagePeriod')}; return usagePeriod;`
     )();
@@ -544,45 +398,16 @@ async function main() {
     )();
     const scenario = nativeShardScenarios[scenarioName];
     assert.deepEqual(nativeShardState(scenario.shards), scenario.expected);
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     return;
   }
   const scenario = scenarios[scenarioName];
   assert.ok(scenario, `Unknown scenario: ${scenarioName}`);
-<<<<<<< HEAD
-<<<<<<< HEAD
-  const encoder = new TextEncoder();
-  const body = new ReadableStream({
-    start(controller) {
-      for (const part of scenario.parts) {
-        controller.enqueue(encoder.encode(part));
-      }
-      controller.close();
-    },
-  });
-  const response = new Response(body, {
-    status: scenario.status || 200,
-    headers: { 'content-type': scenario.contentType || 'text/event-stream' },
-  });
-=======
   const responses = scenario.responses || [scenario.parts];
   const requestBodies = [];
   const requestSignals = [];
   const responseBodies = [];
   const streamingTransitions = [];
   const encoder = new TextEncoder();
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-  const responses = scenario.responses || [scenario.parts];
-  const requestBodies = [];
-  const requestSignals = [];
-  const responseBodies = [];
-  const streamingTransitions = [];
-  const encoder = new TextEncoder();
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   const state = {
     model: 'test-model',
     settings: { maxTokens: 512, temperature: 0.7, thinking: false },
@@ -594,12 +419,6 @@ async function main() {
     AbortController,
     TextDecoder,
     Uint8Array,
-<<<<<<< HEAD
-<<<<<<< HEAD
-    fetch: async () => response,
-    updateStreamingMessage: () => {},
-    setStreaming: value => { state.streaming = value; },
-=======
     fetch: async (url, options) => {
       const requestIndex = requestBodies.length;
       const requestBody = JSON.parse(options.body);
@@ -650,99 +469,24 @@ async function main() {
       });
     },
     updateStreamingMessage: () => {},
-=======
-    fetch: async (url, options) => {
-      const requestIndex = requestBodies.length;
-      const requestBody = JSON.parse(options.body);
-      requestBodies.push(requestBody);
-      requestSignals.push(options.signal);
-      assert.equal(state.streaming, true);
-      assert.equal(options.signal, requestSignals[0]);
-      if (scenario.evidence) {
-        assert.deepEqual(
-          requestBody.attachment_ids || [],
-          (scenario.evidence.attachments || []).map(item => item.id)
-        );
-        assert.equal(
-          requestBody.knowledge_base_id ?? null, scenario.evidence.knowledgeBaseId ?? null
-        );
-      } else {
-        assert.equal('attachment_ids' in requestBody, false);
-        assert.equal('knowledge_base_id' in requestBody, false);
-      }
-      if (requestIndex > 0) {
-        assert.equal(requestBody.messages.at(-1).role, 'user');
-        assert.match(
-          requestBody.messages.at(-1).content,
-          /^Continue the previous assistant answer/
-        );
-        assert.equal(requestBody.messages.at(-2).role, 'assistant');
-        assert.equal(requestBody.messages.at(-2).content, assistant.content);
-      }
-      if (requestIndex === scenario.abortOnRequest) {
-        state.controller.abort();
-        assert.equal(options.signal.aborted, true);
-        throw new DOMException('The operation was aborted.', 'AbortError');
-      }
-      const parts = responses[requestIndex];
-      assert.ok(parts, `Missing response ${requestIndex + 1}`);
-      const body = new ReadableStream({
-        start(controller) {
-          for (const part of parts) {
-            controller.enqueue(encoder.encode(part));
-          }
-          controller.close();
-        },
-      });
-      responseBodies.push(body);
-      return new Response(body, {
-        status: requestIndex === 0 ? scenario.status || 200 : 200,
-        headers: { 'content-type': scenario.contentType || 'text/event-stream' },
-      });
-    },
-    updateStreamingMessage: () => {},
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     setStreaming: value => {
       state.streaming = value;
       streamingTransitions.push(value);
     },
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     saveChats: () => {},
     renderMessages: () => {},
     renderChatList: () => {},
     updateModelUI: () => {},
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
     scheduleNativeShardRefresh: () => {},
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    scheduleNativeShardRefresh: () => {},
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   };
   vm.createContext(context);
   vm.runInContext([
     extractFunction('hasUnclosedCodeFence'),
-<<<<<<< HEAD
-<<<<<<< HEAD
-    extractFunction('mergeGenerationStats'),
-=======
     extractFunction('assistantEvidence'),
     extractFunction('mergeGenerationStats'),
     extractFunction('tokenUsageFromStats'),
     extractFunction('tokenUsageFromPayload'),
     extractFunction('mergeTokenUsage'),
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    extractFunction('assistantEvidence'),
-    extractFunction('mergeGenerationStats'),
-    extractFunction('tokenUsageFromStats'),
-    extractFunction('tokenUsageFromPayload'),
-    extractFunction('mergeTokenUsage'),
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     extractFunction('streamCompletion'),
     extractFunction('runGeneration'),
   ].join('\n'), context);
@@ -752,58 +496,21 @@ async function main() {
     streaming: true,
     stats: scenario.previousStats,
   };
-<<<<<<< HEAD
-<<<<<<< HEAD
-  const chat = {
-    messages: [
-      { id: 'user', role: 'user', content: 'Hello' },
-      assistant,
-    ],
-  };
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   const userMessage = { id: 'user', role: 'user', content: 'Hello' };
   if (scenario.evidence) {
     userMessage.attachments = scenario.evidence.attachments || [];
     userMessage.knowledgeBaseId = scenario.evidence.knowledgeBaseId || null;
   }
   const chat = { messages: [userMessage, assistant] };
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
   await context.runGeneration(chat, assistant);
 
   if (scenario.checkLock !== false) {
-<<<<<<< HEAD
-<<<<<<< HEAD
-    assert.equal(response.body.locked, false);
-=======
     for (const body of responseBodies) assert.equal(body.locked, false);
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    for (const body of responseBodies) assert.equal(body.locked, false);
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   }
   assert.equal(assistant.streaming, false);
   assert.equal(state.streaming, false);
   assert.equal(state.controller, null);
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-  assert.deepEqual(streamingTransitions, [true, false]);
-  assert.equal(requestBodies.length, scenario.requestCount || 1);
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-  if (scenario.error) assert.match(assistant.error, scenario.error);
-  else assert.ok(!assistant.error);
-  if (scenario.content !== undefined) {
-    assert.equal(assistant.content, scenario.content);
-  }
-<<<<<<< HEAD
-  if (scenario.finishReason) {
-=======
   assert.deepEqual(streamingTransitions, [true, false]);
   assert.equal(requestBodies.length, scenario.requestCount || 1);
   if (scenario.error) assert.match(assistant.error, scenario.error);
@@ -812,10 +519,6 @@ async function main() {
     assert.equal(assistant.content, scenario.content);
   }
   if ('finishReason' in scenario) {
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-  if ('finishReason' in scenario) {
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert.equal(assistant.finishReason, scenario.finishReason);
   }
   if (scenario.expectedStats) {
@@ -823,11 +526,6 @@ async function main() {
       assert.equal(assistant.stats[key], value);
     }
   }
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   if (scenario.expectedTokens) {
     for (const [key, value] of Object.entries(scenario.expectedTokens)) {
       assert.equal(assistant.tokens[key], value);
@@ -838,10 +536,6 @@ async function main() {
   } else {
     assert.ok(!assistant.trimmed, 'a prompt that fits must not claim dropped turns');
   }
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 }
 
 main().catch(error => {
@@ -857,12 +551,6 @@ main().catch(error => {
     [
         "valid_stop",
         "valid_stop_fragmented",
-<<<<<<< HEAD
-<<<<<<< HEAD
-        "continued_stats",
-        "length_limit",
-        "unclosed_fence",
-=======
         "estimated_token_counts",
         "server_token_flag",
         "trimmed_history_notice",
@@ -872,18 +560,6 @@ main().catch(error => {
         "multiple_length_segments",
         "abort_during_continuation",
         "stalled_continuation",
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-        "estimated_token_counts",
-        "server_token_flag",
-        "trimmed_history_notice",
-        "continued_stats",
-        "length_limit",
-        "unclosed_fence",
-        "multiple_length_segments",
-        "abort_during_continuation",
-        "stalled_continuation",
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         "missing_done",
         "missing_final",
         "silent_eof",
@@ -892,17 +568,8 @@ main().catch(error => {
         "text_after_final",
         "sse_error",
         "http_error",
-<<<<<<< HEAD
-<<<<<<< HEAD
-        "wrong_content_type",
-        "continuation_prompt",
-=======
         "validation_422",
         "wrong_content_type",
-=======
-        "validation_422",
-        "wrong_content_type",
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         "native_shard_loading",
         "native_shard_active",
         "native_shard_fault",
@@ -910,10 +577,6 @@ main().catch(error => {
         "knowledge_base_evidence",
         "usage_helpers",
         "guide_markdown",
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     ],
 )
 def test_ui_stream_validation(scenario):
@@ -922,19 +585,9 @@ def test_ui_stream_validation(scenario):
             NODE,
             "-e",
             NODE_HARNESS,
-<<<<<<< HEAD
-<<<<<<< HEAD
-            str(ROOT / "src" / "literesident" / "ui" / "index.html"),
-=======
             str(UI_DIR / "index.html"),
             str(UI_DIR / "app.js"),
             str(UI_DIR / "app.css"),
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-            str(UI_DIR / "index.html"),
-            str(UI_DIR / "app.js"),
-            str(UI_DIR / "app.css"),
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
             scenario,
         ],
         capture_output=True,
@@ -943,11 +596,6 @@ def test_ui_stream_validation(scenario):
         check=False,
     )
     assert result.returncode == 0, result.stderr
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_kb_card_reports_the_action_it_performed():
@@ -1091,11 +739,7 @@ async function main() {
   context.selectModel('@openai:gpt-4o-mini', 'gpt-4o-mini · OpenAI');
   assert.equal(state.model, '@openai:gpt-4o-mini');
   assert.deepEqual(chat, { model: '@openai:gpt-4o-mini' });
-<<<<<<< HEAD
-  assert.deepEqual(calls.stored, [['qwencpu.model.v2', '"@openai:gpt-4o-mini"']]);
-=======
   assert.deepEqual(calls.stored, [['literesident.model.v2', '"@openai:gpt-4o-mini"']]);
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   assert.deepEqual(calls.toasts, ['Using gpt-4o-mini · OpenAI']);
 
   await context.toggleProvider(openai);
@@ -1187,11 +831,7 @@ def test_an_unusable_saved_model_falls_back_loudly_instead_of_blocking_the_compo
     """A stale cloud pick must not leave the page unusable, nor switch in silence."""
     script = (UI_DIR / "app.js").read_text(encoding="utf-8")
     fallback = script.split("!cloudRefAvailable(state.model))) {", 1)[1].split("\n        }", 1)[0]
-<<<<<<< HEAD
-    assert 'localStorage.setItem(\'qwencpu.model.v2\'' in fallback, "the pick is repaired"
-=======
     assert 'localStorage.setItem(\'literesident.model.v2\'' in fallback, "the pick is repaired"
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert "toast(`" in fallback, "and the switch is announced"
     assert "will answer instead" in fallback
 
@@ -1294,7 +934,3 @@ def test_connected_vendor_rows_render_through_text_content_only():
     assert "innerHTML" not in listing
     for property_name in ("heading.textContent", "tag.textContent", "meta.textContent"):
         assert property_name in listing, property_name
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

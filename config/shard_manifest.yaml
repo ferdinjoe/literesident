@@ -4309,7 +4309,6 @@ models:
     aggregate_inference_layer_size_bytes: 4683074048
     inventory_entry_count: 1
 - schema_version: 1
-<<<<<<< HEAD
   name: nimble:latest
   aliases: []
   digest: sha256:bbf1d6fc03bb0ed24d88f4c214ed7b5d1768aeb43d5cf433fb69eff0c8578013
@@ -9131,8 +9130,6 @@ models:
     aggregate_inference_layer_size_bytes: 9608338848
     inventory_entry_count: 1
 - schema_version: 1
-=======
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
   name: qwen3:14b
   aliases: []
   digest: sha256:a8cc1361f3145dc01f6d77c6c82c9116b9ffe3c97b34716fe20418455876c40e
@@ -10066,7 +10063,6 @@ models:
     aggregate_inference_layer_size_bytes: 9276184896
     inventory_entry_count: 1
 - schema_version: 1
-<<<<<<< HEAD
   name: phi4-mini:latest
   aliases: []
   digest: sha256:3c168af1dea0a414299c7d9077e100ac763370e5a98b3c53801a958a47f0a5db
@@ -10824,8 +10820,6 @@ models:
     aggregate_inference_layer_size_bytes: 2491874624
     inventory_entry_count: 1
 - schema_version: 1
-=======
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
   name: qwen3.5:4b
   aliases: []
   digest: sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490
@@ -11605,7 +11599,6 @@ models:
     aggregate_inference_layer_size_bytes: 3389971840
     inventory_entry_count: 1
 - schema_version: 1
-<<<<<<< HEAD
   name: qwen2.5vl:3b
   aliases: []
   digest: sha256:e9758e589d443f653821b7be9bb9092c1bf7434522b70ec6e83591b1320fdb4d
@@ -12495,8 +12488,6 @@ models:
     aggregate_inference_layer_size_bytes: 3200614720
     inventory_entry_count: 1
 - schema_version: 1
-=======
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
   name: qwen2.5:14b
   aliases: []
   digest: sha256:2049f5674b1e92b4464e5729975c9689fcfbf0b0e4443ccf10b5339f370f9a54
@@ -13715,11 +13706,6 @@ models:
     source_blob_size_bytes: 8988110688
     aggregate_inference_layer_size_bytes: 8988110688
     inventory_entry_count: 1
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 - schema_version: 1
   name: qwen4-35b-a3b-cpu
   aliases: []
@@ -41160,7 +41146,3 @@ models:
     source_blob_size_bytes: 23396782240
     source_path: D:\AI\models\gguf\qwen4-35b-a3b\Qwen4-35B-A3B-UD-IQ2_XXS.gguf
     inventory_entry_count: 1
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

@@ -6,15 +6,9 @@ import json
 import httpx
 import pytest
 
-<<<<<<< HEAD
-from qwencpu.config import ProviderEndpointSettings, load_settings
-from qwencpu.models.anthropic import AnthropicBackend, merge_turns
-from qwencpu.models.base import (
-=======
 from literesident.config import ProviderEndpointSettings, load_settings
 from literesident.models.anthropic import AnthropicBackend, merge_turns
 from literesident.models.base import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     BackendError,
     BackendStatus,
     BackendUnavailableError,
@@ -23,19 +17,11 @@ from literesident.models.base import (
     GenerationRequest,
     ProviderHTTPError,
 )
-<<<<<<< HEAD
-from qwencpu.models.cloud import cloud_ref, parse_cloud_ref
-from qwencpu.models.gemini import GeminiBackend
-from qwencpu.models.openai_compat import OpenAiCompatBackend
-from qwencpu.models.registry import EstimateSource, ModelRegistry, ModelSpec
-from qwencpu.models.resident import ResidentModel, build_backend
-=======
 from literesident.models.cloud import cloud_ref, parse_cloud_ref
 from literesident.models.gemini import GeminiBackend
 from literesident.models.openai_compat import OpenAiCompatBackend
 from literesident.models.registry import EstimateSource, ModelRegistry, ModelSpec
 from literesident.models.resident import ResidentModel, build_backend
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 from tests.fakes import FakeBackend, completion_events
 
 SECRET = "sk-prov-abcdefghijklmnopqrstuvwxyz-0123456789"
@@ -473,11 +459,7 @@ def test_build_backend_selects_the_adapter_each_provider_needs():
 
 
 def test_local_backends_are_untouched_by_the_provider_settings():
-<<<<<<< HEAD
-    from qwencpu.models.ollama import OllamaBackend
-=======
     from literesident.models.ollama import OllamaBackend
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     settings = load_settings(environ={})
     assert isinstance(build_backend("ollama", settings), OllamaBackend)
@@ -497,11 +479,7 @@ def cloud_resident(monkeypatch, settings, *, provider_backend, local_backend):
     settings.hardware.min_free_after_load_gb = 0
     settings.telemetry.sample_interval_ms = 0
     monkeypatch.setattr(
-<<<<<<< HEAD
-        "qwencpu.models.resident.build_backend",
-=======
         "literesident.models.resident.build_backend",
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         lambda name, configured: provider_backend if name == "openai" else local_backend,
     )
     registry = ModelRegistry(

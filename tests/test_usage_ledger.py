@@ -1,11 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-<<<<<<< HEAD
-from qwencpu.telemetry import UsageLedger
-=======
 from literesident.telemetry import UsageLedger
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 

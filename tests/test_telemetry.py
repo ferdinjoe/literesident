@@ -2,15 +2,9 @@ import asyncio
 import logging
 from pathlib import Path
 
-<<<<<<< HEAD
 from literesident.models import GenerationStats
 from literesident.telemetry import GenerationMonitor, TelemetryService, configure_logging
 from literesident.telemetry.monitor import _backend_process_pids
-=======
-from qwencpu.models import GenerationStats
-from qwencpu.telemetry import GenerationMonitor, TelemetryService, configure_logging
-from qwencpu.telemetry.monitor import _backend_process_pids
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 def test_backend_process_tree_includes_model_runner_but_not_unrelated_server():
@@ -55,7 +49,6 @@ def test_telemetry_does_not_store_prompt_by_default(settings):
 def test_rotating_logging_creates_expected_files(settings, tmp_path: Path):
     logs_dir = tmp_path / "logs"
     configure_logging(settings, logs_dir)
-<<<<<<< HEAD
     logging.getLogger("literesident").info("test message")
     logging.getLogger("literesident.requests").info('{"event":"test"}')
     for handler in logging.getLogger("literesident").handlers:
@@ -63,13 +56,4 @@ def test_rotating_logging_creates_expected_files(settings, tmp_path: Path):
     for handler in logging.getLogger("literesident.requests").handlers:
         handler.flush()
     assert (logs_dir / "literesident.log").is_file()
-=======
-    logging.getLogger("qwencpu").info("test message")
-    logging.getLogger("qwencpu.requests").info('{"event":"test"}')
-    for handler in logging.getLogger("qwencpu").handlers:
-        handler.flush()
-    for handler in logging.getLogger("qwencpu.requests").handlers:
-        handler.flush()
-    assert (logs_dir / "qwencpu.log").is_file()
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     assert (logs_dir / "requests.jsonl").is_file()

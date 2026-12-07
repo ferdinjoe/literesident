@@ -4,13 +4,8 @@ import zipfile
 
 import pytest
 
-<<<<<<< HEAD
-from qwencpu.config import RetrievalSettings
-from qwencpu.retrieval.documents import (
-=======
 from literesident.config import RetrievalSettings
 from literesident.retrieval.documents import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     DocumentError,
     InvalidLinkError,
     UnsupportedDocumentError,
@@ -18,13 +13,8 @@ from literesident.retrieval.documents import (
     extract_document,
     validate_public_url,
 )
-<<<<<<< HEAD
-from qwencpu.retrieval.evidence import build_evidence
-from qwencpu.retrieval.store import (
-=======
 from literesident.retrieval.evidence import build_evidence
 from literesident.retrieval.store import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     KnowledgeBaseExistsError,
     KnowledgeBaseNotFoundError,
     KnowledgeStore,
@@ -152,11 +142,7 @@ def test_chunks_are_bounded_and_overlap():
         if first_words[-size:] == second_words[:size]:
             overlap = size
     assert overlap >= 3
-<<<<<<< HEAD
-    from qwencpu.models.context import estimate_tokens
-=======
     from literesident.models.context import estimate_tokens
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     assert all(estimate_tokens(chunk) <= 50 for chunk in chunks)
 
@@ -294,11 +280,7 @@ def test_missing_knowledge_and_sources_raise_clear_errors(tmp_path):
 
 
 def test_safe_filename_drops_paths_and_control_characters():
-<<<<<<< HEAD
-    from qwencpu.retrieval.documents import safe_filename
-=======
     from literesident.retrieval.documents import safe_filename
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     assert safe_filename("C:\\Users\\me\\notes.txt") == "notes.txt"
     assert safe_filename("../../notes.txt") == "notes.txt"

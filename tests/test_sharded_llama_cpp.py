@@ -9,15 +9,9 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-<<<<<<< HEAD
-from qwencpu.config import BYTES_PER_GB
-from qwencpu.models.base import BackendError, BackendHTTPError, GenerationRequest
-from qwencpu.models.sharded_llama_cpp import (
-=======
 from literesident.config import BYTES_PER_GB
 from literesident.models.base import BackendError, BackendHTTPError, GenerationRequest
 from literesident.models.sharded_llama_cpp import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     RuntimeShardManifest,
     ShardedLlamaCppBackend,
 )
@@ -233,11 +227,7 @@ def test_runtime_manifest_rejects_unsafe_shard_path():
 
 
 def test_sharded_ping_and_inventory_validate_real_artifacts(settings, tmp_path, monkeypatch):
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.models.sharded_llama_cpp.sys.platform", "win32")
-=======
     monkeypatch.setattr("literesident.models.sharded_llama_cpp.sys.platform", "win32")
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend, _, _ = write_artifacts(tmp_path, settings)
 
     async def run():
@@ -253,11 +243,7 @@ def test_sharded_ping_and_inventory_validate_real_artifacts(settings, tmp_path, 
 def test_sharded_ping_fails_closed_for_missing_or_misaligned_artifacts(
     settings, tmp_path, monkeypatch
 ):
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.models.sharded_llama_cpp.sys.platform", "win32")
-=======
     monkeypatch.setattr("literesident.models.sharded_llama_cpp.sys.platform", "win32")
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend, manifest_file, _ = write_artifacts(tmp_path, settings)
     stream = manifest_file.parent / "model.gguf-00002-of-00003.gguf"
     stream.write_bytes(stream.read_bytes() + b"x")
@@ -267,11 +253,7 @@ def test_sharded_ping_fails_closed_for_missing_or_misaligned_artifacts(
 
 
 def test_sharded_ping_rejects_modified_chat_template(settings, tmp_path, monkeypatch):
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.models.sharded_llama_cpp.sys.platform", "win32")
-=======
     monkeypatch.setattr("literesident.models.sharded_llama_cpp.sys.platform", "win32")
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
     template = manifest_file.parent / manifest.chat_template_file
     template.write_bytes(template.read_bytes() + b"\n")
@@ -282,11 +264,7 @@ def test_sharded_ping_rejects_modified_chat_template(settings, tmp_path, monkeyp
 
 
 def test_invalid_artifact_does_not_hide_other_models(settings, tmp_path, monkeypatch):
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.models.sharded_llama_cpp.sys.platform", "win32")
-=======
     monkeypatch.setattr("literesident.models.sharded_llama_cpp.sys.platform", "win32")
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend, manifest_file, _ = write_artifacts(tmp_path, settings)
     shutil.copytree(manifest_file.parent, backend._artifacts_root / "a-valid-copy")
     stream = manifest_file.parent / "model.gguf-00002-of-00003.gguf"
@@ -306,11 +284,7 @@ def test_invalid_artifact_does_not_hide_other_models(settings, tmp_path, monkeyp
 def test_sharded_ping_rejects_stream_shard_larger_than_window(
     settings, tmp_path, monkeypatch
 ):
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.models.sharded_llama_cpp.sys.platform", "win32")
-=======
     monkeypatch.setattr("literesident.models.sharded_llama_cpp.sys.platform", "win32")
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     backend, manifest_file, _ = write_artifacts(tmp_path, settings)
     settings.backends.llama_cpp_sharded.shard_window_mib = 1
     stream = manifest_file.parent / "model.gguf-00002-of-00003.gguf"
@@ -359,10 +333,6 @@ def test_sharded_preload_spawns_cpu_process_with_native_environment(
     assert command[command.index("--parallel") + 1] == "1"
     assert "--no-warmup" in command
     assert "--chat-template-file" in command
-<<<<<<< HEAD
-    # Native ABI names are frozen in the patched llama.cpp build; see sharded_llama_cpp.
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert captured["env"]["LLAMA_LITERESIDENT_SHARDING"] == "1"
     assert captured["env"]["LLAMA_LITERESIDENT_SHARD_WINDOW_MIB"] == str(
         settings.backends.llama_cpp_sharded.shard_window_mib
@@ -652,11 +622,7 @@ def test_sharded_load_refuses_memory_budget_overrun(settings, tmp_path, monkeypa
     settings.hardware.min_free_after_load_gb = 2
     settings.hardware.max_model_ram_gb = 1
     monkeypatch.setattr(
-<<<<<<< HEAD
-        "qwencpu.models.sharded_llama_cpp.psutil.virtual_memory",
-=======
         "literesident.models.sharded_llama_cpp.psutil.virtual_memory",
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         lambda: SimpleNamespace(available=8 * BYTES_PER_GB),
     )
     with pytest.raises(BackendError, match="exceeds"):

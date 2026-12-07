@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 # LiteResident settings.
-=======
-# Qwen CPU settings.
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 #
 # Units: "GB" always means GiB (2^30 bytes), which is what Windows Task Manager and
 # psutil report. Relative paths are resolved against the project root.
@@ -25,20 +21,6 @@ hardware:
 paths:
   documents_dir: data/documents
   indexes_dir: data/indexes
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-  knowledge_dir: data/knowledge
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-  cache_dir: data/cache
-  logs_dir: data/logs
-  memory_dir: data/memory
-  packs_dir: capability_packs
-
-backends:
-<<<<<<< HEAD
-  # Ollama's native API. The server is started by the Ollama app or `ollama serve`.
-=======
   knowledge_dir: data/knowledge
   cache_dir: data/cache
   logs_dir: data/logs
@@ -46,13 +28,8 @@ backends:
   packs_dir: capability_packs
 
 backends:
-  # Optional source inventory and direct-client compatibility. Qwen CPU inference
-  # uses the managed native layer-streaming runtime below.
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
   # Optional source inventory and direct-client compatibility. LiteResident inference
   # uses the managed native layer-streaming runtime below.
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   ollama:
     base_url: http://127.0.0.1:11434
     timeout_seconds: 300          # longest allowed pause between stream events after the first
@@ -60,102 +37,14 @@ backends:
     process_names:                # root processes; their children are counted too
       - ollama
       - ollama app
-<<<<<<< HEAD
-<<<<<<< HEAD
-  # Any OpenAI-compatible /v1 server, in practice llama.cpp's llama-server.
-  # Start it with CPU-only flags, e.g.:
-  #   llama-server -m model.gguf -c 4096 -ngl 0 -t 16 --host 127.0.0.1 --port 8080
-=======
   # Optional external whole-model OpenAI-compatible server. It is not a fallback for
   # the native runtime.
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-  # Optional external whole-model OpenAI-compatible server. It is not a fallback for
-  # the native runtime.
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   llama_cpp:
     base_url: http://127.0.0.1:8080/v1
     timeout_seconds: 300
     first_token_timeout_seconds: 900
     process_names:
       - llama-server
-<<<<<<< HEAD
-<<<<<<< HEAD
-
-resident_model:
-  backend: ollama
-=======
-  llama_cpp_sharded:
-    executable: native/bin/llama-server.exe   # built by scripts/build_sharded_llama_cpp.py
-    artifacts_root: data/runtime_shards
-    # 512 MiB cannot hold the 8.4 GiB Qwen3.8-27B stream, so every token re-faulted
-    # the weight set through the window (0.2-0.3 tok/s decode). Holding the whole
-    # stream mapped keeps a 100% hit rate: 1.84 tok/s at a 10.2 GiB peak working set
-    # for Qwen3.8. 11,264 MiB is the smallest window that also holds the 10.46 GiB
-    # Qwen4-35B-A3B stream (0.88 -> 4.21 tok/s at 16 threads). The window is only an
-    # upper bound on mapped bytes; every other registered Qwen stream is much smaller,
-    # so no other profile changes behavior. Both stay inside the 20 GiB model budget on
-    # this 32 GiB host.
-    shard_window_mib: 11264
-    startup_timeout_seconds: 900
-    shutdown_timeout_seconds: 15
-    poll_interval_seconds: 0.2
-
-# Cloud providers are optional and local-first: nothing here is contacted until the
-# matching *_API_KEY variable exists in .env. These blocks only tune the vendor; edit an
-# entry to route a provider through a proxy or to rename the environment variable it reads.
-# Model ids live in config/models.yaml, where each entry names its provider as `backend`.
-providers:
-  openai:
-    base_url: https://api.openai.com/v1
-    api_key_env: OPENAI_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  anthropic:
-    base_url: https://api.anthropic.com/v1
-    api_key_env: ANTHROPIC_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  gemini:
-    base_url: https://generativelanguage.googleapis.com/v1beta
-    api_key_env: GEMINI_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  dashscope:
-    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key_env: DASHSCOPE_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  deepseek:
-    base_url: https://api.deepseek.com
-    api_key_env: DEEPSEEK_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  mistral:
-    base_url: https://api.mistral.ai/v1
-    api_key_env: MISTRAL_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  groq:
-    base_url: https://api.groq.com/openai/v1
-    api_key_env: GROQ_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  xai:
-    base_url: https://api.x.ai/v1
-    api_key_env: XAI_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-  openrouter:
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY
-    timeout_seconds: 120
-    first_token_timeout_seconds: 180
-
-resident_model:
-  backend: llama_cpp_sharded
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
   llama_cpp_sharded:
     executable: .scratch/llama.cpp/build/bin/Release/llama-server.exe
     artifacts_root: data/runtime_shards
@@ -224,35 +113,19 @@ providers:
 
 resident_model:
   backend: llama_cpp_sharded
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   model_name: qwen38-27b-cpu
   context_tokens: 4096
   temperature: 0.7
   top_p: 0.8
   top_k: 20
   num_gpu: 0
-<<<<<<< HEAD
-<<<<<<< HEAD
-  fallback_backend: llama_cpp      # M1: used only when the primary cannot be connected to
-  fallback_model_name: ""          # M1: empty = same name on the fallback backend
-=======
   fallback_backend: null           # native sharding is required; never fall back to whole-model inference
   fallback_model_name: ""          # reserved for optional external-backend compatibility
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   max_tokens: 512                  # M1: default answer budget when a caller gives none
   keep_alive: 30m                  # external-backend option; native stays loaded until switch or unload
   thinking: false                  # M1: no hidden reasoning phase on the resident path
   system_prompt: |                 # M1: default system prompt; callers may override
     You are LiteResident, a local assistant running entirely on the user's own CPU-only
-=======
-  fallback_backend: null           # native sharding is required; never fall back to whole-model inference
-  fallback_model_name: ""          # reserved for optional external-backend compatibility
-  max_tokens: 512                  # M1: default answer budget when a caller gives none
-  keep_alive: 30m                  # external-backend option; native stays loaded until switch or unload
-  thinking: false                  # M1: no hidden reasoning phase on the resident path
-  system_prompt: |                 # M1: default system prompt; callers may override
-    You are Qwen CPU, a local assistant running entirely on the user's own CPU-only
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     laptop. Help with the user's request directly and concisely.
 
     - Be accurate. If you are unsure or do not know, say so plainly instead of guessing.
@@ -264,12 +137,6 @@ resident_model:
       after installation or setup instructions.
     - Do not claim to have read documents you were not given.
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-deep_model:
-  enabled: false              # Automatic deep routing stays off; Qwen3.8 is the explicit chat default
-  backend: ollama
-=======
 rolling_memory:
   context_tokens: 4096
   output_reserve_tokens: 1200
@@ -301,40 +168,6 @@ performance:
 deep_model:
   enabled: false              # Automatic deep routing stays off; Qwen3.8 is the explicit chat default
   backend: llama_cpp_sharded
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-rolling_memory:
-  context_tokens: 4096
-  output_reserve_tokens: 1200
-  recent_window_tokens: 1200
-  digest_token_limit: 400
-  retrieval_token_limit: 800
-  compaction_trigger_ratio: 0.80
-  max_transcript_file_mb: 500
-  embedding_batch_size: 32
-  summarizer: local_resident
-  summarizer_model: null
-
-performance:
-  benchmark:
-    repeats: 5
-    warmup_runs: 1
-    max_tokens: 128
-    sample_interval_ms: 250
-    seed: 42
-  context:
-    context_tokens: 4096
-    output_reserve_tokens: 1024
-    memory_digest_tokens: 300
-    retrieval_tokens: 600
-    recent_transcript_tokens: 800
-    document_segment_tokens: 1200
-    max_retrieved_chunks: 5
-
-deep_model:
-  enabled: false              # Automatic deep routing stays off; Qwen3.8 is the explicit chat default
-  backend: llama_cpp_sharded
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   model_name: qwen38-27b-cpu
   quantization: UD-Q2_K_XL
   context_tokens: 4096
@@ -347,11 +180,6 @@ retrieval:
   chunk_overlap_tokens: 100
   top_k: 8
   min_score: 0.35
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
   max_evidence_tokens: 1600
   max_file_bytes: 26214400
   max_url_bytes: 10485760
@@ -363,10 +191,6 @@ retrieval:
   attachment_retention_hours: 72
   url_timeout_seconds: 20.0
   max_redirects: 3
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 cache:
   semantic_cache_enabled: true
@@ -389,11 +213,7 @@ telemetry:
 
 api:
   host: 127.0.0.1                  # M1: loopback only; the API has no authentication
-<<<<<<< HEAD
   port: 8000                       # M1:
-=======
-  port: 7777                       # M1: default UI/API port
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 sharding:
   enabled: false                   # simulation/inventory tooling does not alter normal inference

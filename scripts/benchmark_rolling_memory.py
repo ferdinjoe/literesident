@@ -11,13 +11,8 @@ from typing import Any
 
 import psutil
 
-<<<<<<< HEAD
-from qwencpu.config import ConfigError, Settings, load_settings
-from qwencpu.memory import (
-=======
 from literesident.config import ConfigError, Settings, load_settings
 from literesident.memory import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     ExtractiveCompactor,
     LexicalRetrievalBridge,
     LongGenerationController,
@@ -25,11 +20,7 @@ from literesident.memory import (
     RollingMemoryError,
     TranscriptStore,
 )
-<<<<<<< HEAD
-from qwencpu.models import (
-=======
 from literesident.models import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     BackendError,
     FinishReason,
     GenerationResult,
@@ -37,13 +28,8 @@ from literesident.models import (
     RamBudgetError,
     ResidentModel,
 )
-<<<<<<< HEAD
-from qwencpu.models.registry import ModelRegistry, RegistryError
-from qwencpu.telemetry import configure_logging
-=======
 from literesident.models.registry import ModelRegistry, RegistryError
 from literesident.telemetry import configure_logging
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 COUNTER = ExtractiveCompactor().token_counter
 _DEFAULT_PROMPT = (
@@ -213,11 +199,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     settings = load_settings()
     if args.live:
         configure_logging(settings, settings.project_paths.logs_dir)
-<<<<<<< HEAD
-    with tempfile.TemporaryDirectory(prefix="qwencpu-rolling-benchmark-") as temporary:
-=======
     with tempfile.TemporaryDirectory(prefix="literesident-rolling-benchmark-") as temporary:
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         root = Path(temporary)
         resident: Any
         if args.live:

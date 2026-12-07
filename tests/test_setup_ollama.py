@@ -8,10 +8,15 @@ def test_sources_cover_every_registry_model_in_order():
     assert [spec.name for spec in sources] == [
         "qwen3.5:4b",
         "qwen38-27b-cpu",
-        "qwen2.5:14b",
-        "qwen2.5-coder:7b",
         "qwen2.5-coder:14b",
+        "qwen2.5-coder:7b",
+        "mashriram/sarvam-1:latest",
+        "mistral:7b",
+        "gemma4:e4b",
         "qwen3:14b",
+        "phi4-mini:latest",
+        "qwen2.5:14b",
+        "llama3.1:8b-instruct-q6",
         "qwen4-35b-a3b-cpu",
     ]
     by_name = {spec.name: spec for spec in sources}
@@ -27,7 +32,7 @@ def test_select_sources_filters_and_rejects_unknown_names():
     selected = setup.select_sources(sources, "qwen3:14b,qwen3.5:4b")
     assert [spec.name for spec in selected] == ["qwen3.5:4b", "qwen3:14b"]
     with pytest.raises(SystemExit, match="unknown model"):
-        setup.select_sources(sources, "qwen3:14b,llama3.1:8b")
+        setup.select_sources(sources, "qwen3:14b,no-such-model:1b")
 
 
 def test_install_plan_matches_the_platform():

@@ -1,19 +1,9 @@
 """Build a shard manifest from installed Ollama models and local GGUF metadata."""
 
 import argparse
-<<<<<<< HEAD
-<<<<<<< HEAD
-import json
-=======
 import hashlib
 import json
 import math
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-import hashlib
-import json
-import math
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 import os
 import re
 import struct
@@ -24,13 +14,8 @@ from typing import Any, BinaryIO
 
 import yaml
 
-<<<<<<< HEAD
 from literesident.models.registry import normalize_model_name
 from literesident.models.sharding.manifest import KVCacheProfile, ModelManifest, ShardSpec
-=======
-from qwencpu.models.registry import normalize_model_name
-from qwencpu.models.sharding.manifest import KVCacheProfile, ModelManifest, ShardSpec
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 class InventoryError(RuntimeError):
@@ -42,11 +27,6 @@ class TensorInfo:
     name: str
     offset: int
     size: int
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     elements: int = 0
 
 
@@ -55,10 +35,6 @@ class GgufHeader:
     metadata: dict[str, Any]
     tensors: list[TensorInfo]
     parameter_count: int
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 _FIXED_VALUE_SIZES = {
@@ -180,11 +156,6 @@ _DENSE_BLOCK_SUFFIXES = {
             "ffn_up.weight",
         }
     ),
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     "qwen4exp": frozenset(
         {
             "attn_k.weight",
@@ -229,10 +200,6 @@ _DENSE_BLOCK_SUFFIXES = {
             "ssm_out.weight",
         }
     ),
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     "qwen35": frozenset(
         {
             "attn_gate.weight",
@@ -265,11 +232,6 @@ _DENSE_BLOCK_SUFFIXES = {
 }
 _DERIVED_KV_ARCHITECTURES = frozenset({"llama", "phi3", "qwen2", "qwen25vl"})
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 # Routed experts fused into one tensor per projection.  They can only be inventoried as
 # expert shards when the GGUF itself declares how many experts a layer holds, so the
 # expert range is measured metadata rather than a guessed row count.
@@ -284,10 +246,6 @@ _FUSED_EXPERT_SUFFIXES = {
 }
 _LAZY_STREAM_TENSORS = frozenset({"per_layer_token_embd.weight"})
 
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 _GGML_TYPES = {
     0: (1, 4),
     1: (1, 2),
@@ -386,19 +344,10 @@ def _tensor_size(dimensions: list[int], tensor_type: int) -> int:
 
 
 def read_gguf_tensors(path: Path) -> list[TensorInfo]:
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     return read_gguf_header(path).tensors
 
 
 def read_gguf_header(path: Path) -> GgufHeader:
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     file_size = path.stat().st_size
     with path.open("rb") as stream:
         magic = _read_exact(stream, 4, file_size, "magic")
@@ -461,12 +410,6 @@ def read_gguf_header(path: Path) -> GgufHeader:
                 raise InventoryError(
                     f"{path}: tensor {name!r} offset is not aligned to {alignment} bytes"
                 )
-<<<<<<< HEAD
-<<<<<<< HEAD
-            tensors.append(TensorInfo(name=name, offset=relative_offset, size=size))
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
             tensors.append(
                 TensorInfo(
                     name=name,
@@ -475,10 +418,6 @@ def read_gguf_header(path: Path) -> GgufHeader:
                     elements=math.prod(dimensions),
                 )
             )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         data_offset = (stream.tell() + alignment - 1) // alignment * alignment
         absolute: list[TensorInfo] = []
         for tensor in tensors:
@@ -487,12 +426,6 @@ def read_gguf_header(path: Path) -> GgufHeader:
                 raise InventoryError(
                     f"{path}: tensor {tensor.name!r} extends beyond the source blob"
                 )
-<<<<<<< HEAD
-<<<<<<< HEAD
-            absolute.append(TensorInfo(name=tensor.name, offset=offset, size=tensor.size))
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
             absolute.append(
                 TensorInfo(
                     name=tensor.name,
@@ -501,31 +434,17 @@ def read_gguf_header(path: Path) -> GgufHeader:
                     elements=tensor.elements,
                 )
             )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     absolute.sort(key=lambda tensor: tensor.offset)
     for previous, current in zip(absolute, absolute[1:], strict=False):
         if current.offset < previous.offset + previous.size:
             raise InventoryError(
                 f"{path}: tensors {previous.name!r} and {current.name!r} overlap"
             )
-<<<<<<< HEAD
-<<<<<<< HEAD
-    return absolute
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     return GgufHeader(
         metadata=metadata,
         tensors=absolute,
         parameter_count=sum(tensor.elements for tensor in absolute),
     )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def _request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -545,28 +464,6 @@ def _manifest_name(path: Path, root: Path) -> str:
     if len(parts) < 4:
         raise InventoryError(f"unexpected Ollama manifest path: {path}")
     registry, namespace, model, tag = parts[-4:]
-<<<<<<< HEAD
-<<<<<<< HEAD
-    if registry == "registry.ollama.ai" and namespace == "library":
-=======
-    if registry in ("registry.ollama.ai", "ollama.com") and namespace == "library":
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-        return f"{model}:{tag}"
-    if registry == "hf.co":
-        return f"{registry}/{namespace}/{model}:{tag}"
-    if registry in ("registry.ollama.ai", "ollama.com"):
-        return f"{namespace}/{model}:{tag}"
-    raise InventoryError(f"unexpected Ollama registry directory: {path}")
-
-
-def _manifest_index(root: Path) -> dict[str, Path]:
-    # Ollama writes older models under manifests/ and newer ones under manifests-v2/.
-    index: dict[str, Path] = {}
-<<<<<<< HEAD
-    for path in root.rglob("*"):
-        if path.is_file():
-            index[normalize_model_name(_manifest_name(path, root))] = path
-=======
     if registry in ("registry.ollama.ai", "ollama.com") and namespace == "library":
         return f"{model}:{tag}"
     if registry == "hf.co":
@@ -579,8 +476,6 @@ def _manifest_index(root: Path) -> dict[str, Path]:
 def _manifest_index(root: Path) -> dict[str, Path]:
     # Ollama writes older models under manifests/ and newer ones under manifests-v2/.
     index: dict[str, Path] = {}
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     for dirname in ("manifests-v2", "manifests"):
         base = root / dirname
         if not base.is_dir():
@@ -588,10 +483,6 @@ def _manifest_index(root: Path) -> dict[str, Path]:
         for path in base.rglob("*"):
             if path.is_file():
                 index.setdefault(normalize_model_name(_manifest_name(path, base)), path)
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     return index
 
 
@@ -620,24 +511,6 @@ def _blob_path(root: Path, digest: str) -> Path:
     return path
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(8 * 1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-def _group_key(
-    name: str, architecture: str, expert_count: int | None = None
-) -> tuple[str, int | None, tuple[int, ...]]:
-    folded = name.casefold()
-<<<<<<< HEAD
-=======
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -650,29 +523,16 @@ def _group_key(
     name: str, architecture: str, expert_count: int | None = None
 ) -> tuple[str, int | None, tuple[int, ...]]:
     folded = name.casefold()
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
     if block and expert_count and expert_count > 0:
         expert_suffixes = _FUSED_EXPERT_SUFFIXES.get(architecture.casefold())
         if expert_suffixes is not None and block.group(2) in expert_suffixes:
             return ("expert", int(block.group(1)), tuple(range(expert_count)))
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     if "expert" in folded or re.search(r"(?:^|[._])exps?(?:[._]|$)", folded):
         raise InventoryError(
             f"expert tensor {name!r} requires an explicit expert-range manifest; "
             "fused expert tensors are not guessed"
         )
-<<<<<<< HEAD
-<<<<<<< HEAD
-    block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
-=======
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     if block:
         layer = int(block.group(1))
         suffix = block.group(2)
@@ -687,16 +547,8 @@ def _group_key(
         return ("vision", None, ())
     if name.startswith(("audio.", "a.")):
         return ("audio", None, ())
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
     if name in _LAZY_STREAM_TENSORS:
         return ("lazy", None, ())
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    if name in _LAZY_STREAM_TENSORS:
-        return ("lazy", None, ())
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     return ("core", None, ())
 
 
@@ -706,31 +558,14 @@ def _shard_runs(
     source_label: str,
     digest: str,
     tensors: list[TensorInfo],
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
     *,
     expert_count: int | None = None,
     uri: str | None = None,
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    *,
-    expert_count: int | None = None,
-    uri: str | None = None,
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 ) -> list[ShardSpec]:
     ordered = sorted(tensors, key=lambda tensor: tensor.offset)
     runs: list[tuple[tuple[str, int | None, tuple[int, ...]], list[TensorInfo]]] = []
     for tensor in ordered:
-<<<<<<< HEAD
-<<<<<<< HEAD
-        key = _group_key(tensor.name, architecture)
-=======
         key = _group_key(tensor.name, architecture, expert_count)
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-        key = _group_key(tensor.name, architecture, expert_count)
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         if not runs or runs[-1][0] != key:
             runs.append((key, [tensor]))
         else:
@@ -751,50 +586,23 @@ def _shard_runs(
         end = max(tensor.offset + tensor.size for tensor in run)
         layer_label = layer if layer is not None else "core"
         shard_id = f"{model}:{source_label}:{kind}:{layer_label}:{run_index}"
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
         # Only a run of ordinary core tensors is pinned.  The lazily-read per-layer embedding
         # table gets its own run so a merged file cannot pin gigabytes beside token_embd.
         pinned = kind == "core"
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-        # Only a run of ordinary core tensors is pinned.  The lazily-read per-layer embedding
-        # table gets its own run so a merged file cannot pin gigabytes beside token_embd.
-        pinned = kind == "core"
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         shards.append(
             ShardSpec(
                 id=shard_id,
                 model=model,
                 kind=shard_kind,
-<<<<<<< HEAD
-<<<<<<< HEAD
-                uri=f"blob://{digest}",
-=======
                 uri=uri or f"blob://{digest}",
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-                uri=uri or f"blob://{digest}",
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
                 offset_bytes=start,
                 size_bytes=end - start,
                 source_digest=digest,
                 layer_start=layer,
                 layer_end=layer,
                 expert_ids=expert_ids,
-<<<<<<< HEAD
-<<<<<<< HEAD
-                residency="resident" if kind == "core" else "stream",
-                evictable=kind != "core",
-=======
                 residency="resident" if pinned else "stream",
                 evictable=not pinned,
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-                residency="resident" if pinned else "stream",
-                evictable=not pinned,
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
                 task_tags=("inference",),
                 tensor_count=len(run),
                 provenance="measured",
@@ -858,11 +666,6 @@ def _kv_profile(model: str, info: dict[str, Any], context_tokens: int) -> KVCach
     )
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> dict[str, Any]:
-    index = _manifest_index(models_root / "manifests")
-=======
 def _expert_count(info: dict[str, Any], architecture: str) -> int | None:
     value = info.get(f"{architecture}.expert_count")
     if isinstance(value, bool) or not isinstance(value, int):
@@ -949,95 +752,6 @@ def build_manifest_from_gguf(
 
 def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> dict[str, Any]:
     index = _manifest_index(models_root)
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-def _expert_count(info: dict[str, Any], architecture: str) -> int | None:
-    value = info.get(f"{architecture}.expert_count")
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value if value > 0 else None
-
-
-def build_manifest_from_gguf(
-    paths: list[Path],
-    *,
-    name: str,
-    context_tokens: int,
-    quantization: str | None = None,
-) -> dict[str, Any]:
-    """Inventory a local GGUF that Ollama cannot install or describe itself."""
-    info: dict[str, Any] = {}
-    tensors: list[TensorInfo] = []
-    sizes: list[int] = []
-    for path in paths:
-        if not path.is_file():
-            raise InventoryError(f"GGUF file is missing: {path}")
-        header = read_gguf_header(path)
-        if not header.tensors:
-            raise InventoryError(f"GGUF file has no tensors: {path}")
-        split_count = header.metadata.get("split.count")
-        if isinstance(split_count, int) and split_count > 1:
-            raise InventoryError(
-                f"{path.name} is split {header.metadata.get('split.no')} of {split_count}; "
-                "merge the split with llama-gguf-split --merge before inventorying it"
-            )
-        info.update(header.metadata)
-        tensors.extend(header.tensors)
-        sizes.append(path.stat().st_size)
-    architecture_value = info.get("general.architecture")
-    if not architecture_value:
-        raise InventoryError(f"general.architecture is missing from {paths[0]}")
-    architecture = str(architecture_value)
-    native_context = int(info.get(f"{architecture}.context_length") or 0)
-    if native_context < 1:
-        raise InventoryError(f"native context length is unknown for {name}")
-    parameter_count = sum(tensor.elements for tensor in tensors)
-    if parameter_count < 1:
-        raise InventoryError(f"parameter count could not be measured for {name}")
-    quantization_label = quantization or str(
-        info.get("general.quantization") or f"gguf-file-type-{info.get('general.file_type')}"
-    )
-    digest = "sha256:" + _sha256_file(paths[0])
-    budgeted_context = min(context_tokens, native_context)
-    shards = _shard_runs(
-        name,
-        architecture,
-        "model",
-        digest,
-        tensors,
-        expert_count=_expert_count(info, architecture),
-        uri=f"file://{paths[0].as_posix()}",
-    )
-    manifest = ModelManifest(
-        name=name,
-        digest=digest,
-        architecture=architecture,
-        parameter_count=parameter_count,
-        quantization=quantization_label,
-        context_tokens=budgeted_context,
-        source_size_bytes=sizes[0],
-        source_uri=f"file://{paths[0].as_posix()}",
-        source_digest=digest,
-        provenance="measured",
-        shards=tuple(shards),
-        kv_profile=_kv_profile(name, info, budgeted_context),
-        metadata={
-            "installed_names": [name],
-            "native_context_tokens": native_context,
-            "inference_layer_size_bytes": sizes,
-            "inference_layer_digests": [digest],
-            "aggregate_inference_layer_size_bytes": sum(sizes),
-            "source_blob_size_bytes": sizes[0],
-            "source_path": str(paths[0].resolve()),
-            "inventory_entry_count": 1,
-        },
-    )
-    return {"schema_version": 1, "models": [manifest.model_dump(mode="json")]}
-
-
-def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> dict[str, Any]:
-    index = _manifest_index(models_root)
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     entries = _request_json(f"{ollama_url}/api/tags")["models"]
     grouped: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     for entry in entries:
@@ -1080,12 +794,6 @@ def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> d
             if not tensors:
                 raise InventoryError(f"local GGUF blob has no tensors: {path}")
             shards.extend(
-<<<<<<< HEAD
-<<<<<<< HEAD
-                _shard_runs(name, architecture, source_label, digest, tensors)
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
                 _shard_runs(
                     name,
                     architecture,
@@ -1094,10 +802,6 @@ def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> d
                     tensors,
                     expert_count=_expert_count(info, architecture),
                 )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
             )
         aliases = tuple(sorted(item["name"] for item in group if item["name"] != name))
         manifests.append(
@@ -1132,11 +836,6 @@ def build_manifest(ollama_url: str, models_root: Path, context_tokens: int) -> d
     }
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def _merge_models(existing: Path, models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Replace same-name entries without dropping models already in the inventory."""
     if not existing.is_file():
@@ -1147,10 +846,6 @@ def _merge_models(existing: Path, models: list[dict[str, Any]]) -> list[dict[str
     return kept + models
 
 
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
@@ -1158,11 +853,6 @@ def main(argv: list[str] | None = None) -> int:
         "--models-root", type=Path, default=Path(os.environ.get("OLLAMA_MODELS", ""))
     )
     parser.add_argument("--context", type=int, default=4096)
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     parser.add_argument(
         "--gguf",
         type=Path,
@@ -1173,39 +863,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--quantization", help="quantization label to record for a --gguf inventory"
     )
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     parser.add_argument("--output", type=Path, default=Path("config/shard_manifest.yaml"))
     args = parser.parse_args(argv)
     if args.context < 1:
         parser.error("--context must be positive")
-<<<<<<< HEAD
-<<<<<<< HEAD
-    if not args.models_root.is_dir():
-=======
-    if args.gguf:
-        if not args.name:
-            parser.error("--name is required with --gguf")
-    elif not args.models_root.is_dir():
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
-        parser.error("Ollama model root is unavailable; pass --models-root")
-    try:
-        if args.gguf:
-            manifest = build_manifest_from_gguf(
-                args.gguf,
-                name=args.name,
-                context_tokens=args.context,
-                quantization=args.quantization,
-            )
-        else:
-            manifest = build_manifest(args.ollama_url, args.models_root, args.context)
-    except (InventoryError, OSError, ValueError, KeyError) as exc:
-        parser.exit(1, f"inventory: {exc}\n")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-<<<<<<< HEAD
-=======
     if args.gguf:
         if not args.name:
             parser.error("--name is required with --gguf")
@@ -1225,10 +886,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(1, f"inventory: {exc}\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     manifest["models"] = _merge_models(args.output, manifest["models"])
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    manifest["models"] = _merge_models(args.output, manifest["models"])
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     args.output.write_text(
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )

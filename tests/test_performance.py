@@ -7,38 +7,22 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-<<<<<<< HEAD
-from qwencpu.config import PerformanceContextSettings, Settings
-from qwencpu.memory.rolling_memory import (
-=======
 from literesident.config import PerformanceContextSettings, Settings
 from literesident.memory.rolling_memory import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     ConservativeTokenCounter,
     RetrievedChunk,
     TranscriptStore,
 )
-<<<<<<< HEAD
-from qwencpu.models.base import (
-=======
 from literesident.models.base import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     FinishReason,
     GenerationRequest,
     GenerationResult,
     GenerationStats,
 )
-<<<<<<< HEAD
-from qwencpu.models.ollama import _chat_payload as ollama_payload
-from qwencpu.models.openai_compat import _chat_payload as openai_payload
-from qwencpu.models.openai_compat import _SseStreamParser
-from qwencpu.performance import (
-=======
 from literesident.models.ollama import _chat_payload as ollama_payload
 from literesident.models.openai_compat import _chat_payload as openai_payload
 from literesident.models.openai_compat import _SseStreamParser
 from literesident.performance import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     BenchmarkPrompt,
     BenchmarkRun,
     BottleneckKind,
@@ -55,13 +39,8 @@ from literesident.performance import (
     run_benchmark,
     segment_document,
 )
-<<<<<<< HEAD
-from qwencpu.performance import sampler as sampler_module
-from qwencpu.performance.benchmark import BenchmarkReport, BottleneckInputs
-=======
 from literesident.performance import sampler as sampler_module
 from literesident.performance.benchmark import BenchmarkReport, BottleneckInputs
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def run(coro):
@@ -382,11 +361,7 @@ def test_report_csv_markdown_and_json(tmp_path):
 
 def test_seed_reaches_both_backend_payloads():
     request = GenerationRequest(model="m", prompt="p", seed=7)
-<<<<<<< HEAD
-    from qwencpu.config import OpenAiCompatEndpointSettings
-=======
     from literesident.config import OpenAiCompatEndpointSettings
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     assert (
         openai_payload(
@@ -515,11 +490,7 @@ class _CyclicClock:
 
 
 def test_sampler_summary_tracks_per_core_and_io(monkeypatch):
-<<<<<<< HEAD
-    import qwencpu.performance.sampler as sampler_module
-=======
     import literesident.performance.sampler as sampler_module
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     rows = [
         {

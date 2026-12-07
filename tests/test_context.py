@@ -1,27 +1,13 @@
 import pytest
 
-<<<<<<< HEAD
 from literesident.models import ChatMessage, GenerationRequest
 from literesident.models.context import (
     BackendContextOverflow,
     ContextOverflowError,
     estimate_tokens,
     fit_to_context,
-<<<<<<< HEAD
-=======
-from qwencpu.models import ChatMessage, GenerationRequest
-from qwencpu.models.context import (
-    BackendContextOverflow,
-    ContextOverflowError,
-    estimate_tokens,
-    fit_to_context,
     parse_backend_overflow,
     refit_for_backend_overflow,
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-    parse_backend_overflow,
-    refit_for_backend_overflow,
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     trim_history,
 )
 
@@ -129,11 +115,6 @@ def test_history_trimming_can_preserve_the_latest_message():
     ]
 
     assert trim_history(history, token_budget=1, preserve_last=True) == [latest]
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 OVERFLOW_BODY = (
@@ -210,7 +191,3 @@ def test_refit_never_widens_the_configured_window():
     assert refitted.context_tokens == 4096
     assert refit_prompt_tokens >= 3000
     assert refitted.max_tokens <= 4096 - refit_prompt_tokens
-<<<<<<< HEAD
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)

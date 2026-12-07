@@ -11,19 +11,11 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-<<<<<<< HEAD
-from qwencpu.config import ConfigError, load_settings
-from qwencpu.models import BackendError, RamBudgetError, ResidentModel
-from qwencpu.models.registry import ModelRegistry, RegistryError
-from qwencpu.performance import BenchmarkPrompt, HardwareProfiler, run_benchmark
-from qwencpu.telemetry import configure_logging
-=======
 from literesident.config import ConfigError, load_settings
 from literesident.models import BackendError, RamBudgetError, ResidentModel
 from literesident.models.registry import ModelRegistry, RegistryError
 from literesident.performance import BenchmarkPrompt, HardwareProfiler, run_benchmark
 from literesident.telemetry import configure_logging
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 FIXED_PROMPTS = (
     BenchmarkPrompt(

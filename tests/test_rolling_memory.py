@@ -7,13 +7,8 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
-<<<<<<< HEAD
-from qwencpu.config import ConfigError, RollingMemorySettings, load_settings
-from qwencpu.memory import (
-=======
 from literesident.config import ConfigError, RollingMemorySettings, load_settings
 from literesident.memory import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     CompactionError,
     CompactionRequiredError,
     CompactionResult,
@@ -37,15 +32,9 @@ from literesident.memory import (
     TranscriptError,
     TranscriptStore,
 )
-<<<<<<< HEAD
-from qwencpu.memory.rolling_memory import _SessionLease
-from qwencpu.models.base import FinishReason, GenerationResult, GenerationStats
-from qwencpu.models.context import fit_to_context
-=======
 from literesident.memory.rolling_memory import _SessionLease
 from literesident.models.base import FinishReason, GenerationResult, GenerationStats
 from literesident.models.context import fit_to_context
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 ROOT = Path(__file__).resolve().parents[1]
 COUNTER = ConservativeTokenCounter()
@@ -179,11 +168,7 @@ def test_rolling_memory_defaults_and_memory_directory(settings):
 def test_rolling_memory_environment_override():
     settings = load_settings(
         ROOT / "config" / "settings.yaml",
-<<<<<<< HEAD
-        environ={"QWENCPU__ROLLING_MEMORY__DIGEST_TOKEN_LIMIT": "300"},
-=======
         environ={"LITERESIDENT__ROLLING_MEMORY__DIGEST_TOKEN_LIMIT": "300"},
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     )
     assert settings.rolling_memory.digest_token_limit == 300
 
@@ -192,11 +177,7 @@ def test_output_reserve_below_twenty_five_percent_is_rejected():
     with pytest.raises(ConfigError, match="at least 25%"):
         load_settings(
             ROOT / "config" / "settings.yaml",
-<<<<<<< HEAD
-            environ={"QWENCPU__ROLLING_MEMORY__OUTPUT_RESERVE_TOKENS": "1023"},
-=======
             environ={"LITERESIDENT__ROLLING_MEMORY__OUTPUT_RESERVE_TOKENS": "1023"},
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         )
 
 
@@ -204,11 +185,7 @@ def test_rolling_context_cannot_exceed_resident_context():
     with pytest.raises(ConfigError, match="cannot exceed resident_model.context_tokens"):
         load_settings(
             ROOT / "config" / "settings.yaml",
-<<<<<<< HEAD
-            environ={"QWENCPU__RESIDENT_MODEL__CONTEXT_TOKENS": "2048"},
-=======
             environ={"LITERESIDENT__RESIDENT_MODEL__CONTEXT_TOKENS": "2048"},
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
         )
 
 

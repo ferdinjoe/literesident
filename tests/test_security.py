@@ -18,13 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-<<<<<<< HEAD
-from qwencpu.api import create_app
-from qwencpu.api.hardening import (
-=======
 from literesident.api import create_app
 from literesident.api.hardening import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     SECURITY_HEADERS,
     HardeningMiddleware,
     allowed_hosts,
@@ -33,38 +28,23 @@ from literesident.api.hardening import (
     host_of,
     is_loopback_host,
 )
-<<<<<<< HEAD
-from qwencpu.api.schemas import (
-=======
 from literesident.api.schemas import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     MAX_MESSAGE_CHARS,
     MAX_MESSAGES_PER_REQUEST,
     MAX_REQUEST_CHARS,
     MAX_TOKENS_PER_REQUEST,
     ChatCompletionRequest,
 )
-<<<<<<< HEAD
-from qwencpu.config import ProviderEndpointSettings
-from qwencpu.models.cloud import parse_cloud_ref
-from qwencpu.models.http_utils import (
-=======
 from literesident.config import ProviderEndpointSettings
 from literesident.models.cloud import parse_cloud_ref
 from literesident.models.http_utils import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     bounded_get,
     bounded_request,
     open_client,
     read_error_excerpt,
 )
-<<<<<<< HEAD
-from qwencpu.models.sharded_llama_cpp import ShardedLlamaCppBackend
-from qwencpu.retrieval.documents import (
-=======
 from literesident.models.sharded_llama_cpp import ShardedLlamaCppBackend
 from literesident.retrieval.documents import (
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     DocumentError,
     DocumentTooLargeError,
     InvalidLinkError,
@@ -73,15 +53,6 @@ from literesident.retrieval.documents import (
     _zip_member,
     extract_document,
 )
-<<<<<<< HEAD
-from qwencpu.retrieval.evidence import defang_frame
-from qwencpu.telemetry import TelemetryService, configure_logging
-from qwencpu.telemetry.logging import redact_error
-from tests.fakes import FakeResident
-
-ROOT = Path(__file__).resolve().parents[1]
-UI_DIR = ROOT / "src" / "qwencpu" / "ui"
-=======
 from literesident.retrieval.evidence import defang_frame
 from literesident.telemetry import TelemetryService, configure_logging
 from literesident.telemetry.logging import redact_error
@@ -89,7 +60,6 @@ from tests.fakes import FakeResident
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = ROOT / "src" / "literesident" / "ui"
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def _provider(**overrides):
@@ -337,11 +307,7 @@ def test_a_long_chat_answers_over_http_instead_of_422(app_client):
     messages = [{"role": "user", "content": f"turn {i}"} for i in range(80)]
     response = app_client.post("/v1/chat/completions", json={"messages": messages})
     assert response.status_code == 200, response.text
-<<<<<<< HEAD
-    assert response.json()["qwencpu"]["context_trimmed"] == 80 - MAX_MESSAGES_PER_REQUEST
-=======
     assert response.json()["literesident"]["context_trimmed"] == 80 - MAX_MESSAGES_PER_REQUEST
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
 
 def test_a_streamed_long_chat_reports_the_trim_in_its_final_event(app_client):
@@ -356,11 +322,7 @@ def test_a_streamed_long_chat_reports_the_trim_in_its_final_event(app_client):
         for line in response.text.splitlines()
         if line.startswith("data: {")
     ]
-<<<<<<< HEAD
-    final = payloads[-1]["qwencpu"]
-=======
     final = payloads[-1]["literesident"]
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert final["context_trimmed"] == 80 - MAX_MESSAGES_PER_REQUEST
 
 
@@ -402,11 +364,7 @@ def test_a_model_name_longer_than_any_registry_entry_is_rejected():
 
 
 def _providers():
-<<<<<<< HEAD
-    from qwencpu.config import ProvidersSettings
-=======
     from literesident.config import ProvidersSettings
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     return ProvidersSettings(
         openai=_provider(api_key_env="OPENAI_API_KEY", display_name="OpenAI")
@@ -520,11 +478,7 @@ def test_a_post_response_is_bounded_too():
 
 
 def _settings(**overrides):
-<<<<<<< HEAD
-    from qwencpu.config import RetrievalSettings
-=======
     from literesident.config import RetrievalSettings
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
 
     values = {
         "chunk_size_tokens": 50,
@@ -620,11 +574,7 @@ def test_a_name_that_answers_with_a_private_address_is_never_dialed(host, monkey
     def fake_getaddrinfo(*args, **kwargs):
         return [(2, 1, 6, "", (host, 443))]
 
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.retrieval.documents.socket.getaddrinfo", fake_getaddrinfo)
-=======
     monkeypatch.setattr("literesident.retrieval.documents.socket.getaddrinfo", fake_getaddrinfo)
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     with pytest.raises(InvalidLinkError):
         _global_address_for(host, 443)
 
@@ -633,11 +583,7 @@ def test_a_public_name_pins_the_address_it_was_checked_against(monkeypatch):
     def fake_getaddrinfo(*args, **kwargs):
         return [(2, 1, 6, "", ("93.184.216.34", 443))]
 
-<<<<<<< HEAD
-    monkeypatch.setattr("qwencpu.retrieval.documents.socket.getaddrinfo", fake_getaddrinfo)
-=======
     monkeypatch.setattr("literesident.retrieval.documents.socket.getaddrinfo", fake_getaddrinfo)
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
     assert _global_address_for("example.com", 443) == "93.184.216.34"
 
 

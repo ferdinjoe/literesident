@@ -4,27 +4,16 @@ import json
 import httpx
 import pytest
 
-<<<<<<< HEAD
 from literesident.config import BackendEndpointSettings, OpenAiCompatEndpointSettings
 from literesident.models import GenerationRequest
 from literesident.models.base import (
-=======
-from qwencpu.config import BackendEndpointSettings, OpenAiCompatEndpointSettings
-from qwencpu.models import GenerationRequest
-from qwencpu.models.base import (
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     BackendHTTPError,
     BackendTimeoutError,
     FinishReason,
     measure_stream,
 )
-<<<<<<< HEAD
 from literesident.models.ollama import OllamaBackend
 from literesident.models.openai_compat import OpenAiCompatBackend
-=======
-from qwencpu.models.ollama import OllamaBackend
-from qwencpu.models.openai_compat import OpenAiCompatBackend
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
 
 
 def collect(stream):
@@ -200,11 +189,7 @@ def test_openai_stream_switches_to_idle_timeout_after_first_event():
 
 
 def test_stream_stats_fall_back_to_client_timing(monkeypatch):
-<<<<<<< HEAD
     monkeypatch.setattr("literesident.models.base.perf_counter", lambda: 12.0)
-=======
-    monkeypatch.setattr("qwencpu.models.base.perf_counter", lambda: 12.0)
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
     stats = measure_stream(
         "test-model",
         "ollama",
