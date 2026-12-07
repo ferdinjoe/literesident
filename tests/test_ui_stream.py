@@ -867,9 +867,27 @@ def test_a_cloud_model_cannot_be_loaded_or_preloaded_from_the_ui():
     badge = html.split("$('#modelBadge').hidden =", 1)[1].split("\n", 1)[0]
     assert "!remoteSelected" in badge, "the badge must survive a selection with no registry entry"
     menu = html.split("function updateModelUI() {", 1)[1].split("\n    }", 1)[0]
-    assert "(selected?.label || '').includes('CPU')" in menu
+    assert "(selected?.label || '').includes('CPU')" not in menu
     scroll = html.split("\n    .menu {", 1)[1].split("}", 1)[0]
     assert "overflow-y: auto" in scroll, "the provider list must scroll, not run past the header"
+
+
+def test_every_local_menu_row_advertises_the_cpu_runtime_it_runs_on():
+    """The menu used to say "Ready · CPU" only for the one profile named in settings.
+
+    Every local profile is served by the sharded CPU runtime, so the status and the detail line
+    must follow ``model.available`` rather than a display string the registry happens to hold.
+    """
+    html = UI_SOURCE
+    menu = html.split("function updateModelUI() {", 1)[1].split("\n    }", 1)[0]
+    rows = menu.split("models.filter(model => !model.remote).forEach", 1)[1]
+    local = rows.split("menu.append(option);", 1)[0]
+    assert "model.available ? 'Ready · CPU' : 'Not installed'" in local
+    assert "CPU only · ${model.quantization || 'Local model'}" in local
+    assert "${model.estimated_ram_gb} GB" in local, "the RAM the profile reserves stays on the row"
+    assert "model.label.includes" not in local, "the row text is not keyed off a display name"
+    shard_line = "const runtime = model.backend === 'llama_cpp_sharded'"
+    assert shard_line in local, "the shard provenance line still distinguishes the backends"
 
 
 def test_connect_panel_offers_a_form_for_a_vendor_settings_yaml_does_not_list():

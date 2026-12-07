@@ -21,3 +21,10 @@
 {"timestamp":"2026-12-07T10:10:54.666613Z","day":"2026-12-07","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":16653,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-07T10:11:37.378755Z","day":"2026-12-07","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":16705,"output_tokens":15,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-07T10:41:18.958300Z","day":"2026-12-07","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":16657,"output_tokens":10,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T12:43:18.673323Z","day":"2026-12-07","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":15601,"output_tokens":50,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:10:14.753054Z","day":"2026-12-07","model":"nemotron-mini:4b","backend":"llama_cpp_sharded","input_tokens":267,"output_tokens":10,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:19:44.853106Z","day":"2026-12-07","model":"nemotron-mini:4b","backend":"llama_cpp_sharded","input_tokens":288,"output_tokens":48,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:20:08.413995Z","day":"2026-12-07","model":"nemotron-mini:4b","backend":"llama_cpp_sharded","input_tokens":349,"output_tokens":50,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:20:42.596191Z","day":"2026-12-07","model":"nemotron-mini:4b","backend":"llama_cpp_sharded","input_tokens":408,"output_tokens":19,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:21:16.447298Z","day":"2026-12-07","model":"nemotron-mini:4b","backend":"llama_cpp_sharded","input_tokens":438,"output_tokens":48,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-07T14:23:32.753393Z","day":"2026-12-07","model":"mashriram/sarvam-1:latest","backend":"llama_cpp_sharded","input_tokens":568,"output_tokens":360,"input_source":"backend","output_source":"backend"}

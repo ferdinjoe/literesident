@@ -802,8 +802,9 @@
         || (isCloudRef(state.model) ? cloudLabel(state.model)
           : state.model ? `Model: ${state.model}` : 'Loading model');
       $('#modelBadge').textContent = remoteSelected ? 'Cloud' : selected?.role === 'deep' ? 'Deep' : 'CPU';
-      $('#modelBadge').hidden = !remoteSelected && selected?.role !== 'deep'
-        && !(selected?.label || '').includes('CPU');
+      // Every local profile runs on CPU through the sharded runtime, so the badge follows the
+      // selection rather than one hard-coded display name.
+      $('#modelBadge').hidden = !selected && !remoteSelected;
       $('#modelButton').disabled = state.streaming || state.loading;
       $('#modelMenu').replaceChildren();
       const menu = $('#modelMenu');
@@ -824,13 +825,13 @@
         const status = document.createElement('span');
         status.className = 'option-state';
         const modelLoading = nativeLoading && model.id === shards.active_model;
-        status.textContent = modelLoading ? 'Loading…' : model.loaded ? (nativeActive ? 'Loaded · shards active' : 'Loaded') : model.available ? (model.label.includes('CPU') ? 'Ready · CPU' : 'Ready') : 'Not installed';
+        status.textContent = modelLoading ? 'Loading…' : model.loaded ? (nativeActive ? 'Loaded · shards active' : 'Loaded') : model.available ? 'Ready · CPU' : 'Not installed';
         const detail = document.createElement('small');
         const runtime = model.backend === 'llama_cpp_sharded'
           ? (!model.available ? 'Native layer shards not installed · ' : model.loaded && nativeActive ? 'Native shards active · ' : 'Native layer shards · ')
           : '';
         const context = model.context_tokens ? ` · ${model.context_tokens.toLocaleString()} context` : '';
-        detail.textContent = `${runtime}${model.label.includes('CPU') ? 'CPU only · ' : ''}${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
+        detail.textContent = `${runtime}CPU only · ${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
         option.append(name, status, detail);
         option.addEventListener('click', () => {
           if (!model.available) {
