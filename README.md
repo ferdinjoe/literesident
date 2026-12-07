@@ -546,9 +546,9 @@ There are two distinct paths:
    - Largest streamed artifact: `qwen4-35b-a3b-cpu` (256-expert MoE; see the Qwen4 section for its measured speed ceiling)
 5. Save the model, select it in Qoder, and run a short coding prompt to verify the connection. Repeat steps 2–5 with another exact Model ID to add another supported profile.
 
-The Qoder Desktop **Models** page then lists the custom OpenAI-compatible entries. This example shows two of the supported entries, `qwen3.5:4b` and `qwen38-27b-cpu`, added and enabled:
+The Qoder Desktop **Models** page then lists the custom OpenAI-compatible entries. This example shows three of the supported entries, `qwen3.5:4b`, `qwen38-27b-cpu`, and `qwen4-35b-a3b-cpu`, added and enabled:
 
-![Qoder Desktop Models page with qwen3.5:4b and qwen38-27b-cpu enabled](docs/images/qoder-custom-models.png)
+![Qoder Desktop Models page with qwen3.5:4b, qwen38-27b-cpu, and qwen4-35b-a3b-cpu enabled](docs/images/qoder-custom-models.png)
 
 Cold loading can take several minutes. Do not keep multiple large models loaded, and do not assume a direct Qoder session is protected by the 20 GB LiteResident budget. For guarded, native-sharded, non-tool chat through LiteResident, use Base URL `http://127.0.0.1:8000/v1` (or `http://127.0.0.1:7777/v1` when the app was started with `scripts/launch_chat.py`), any non-empty API key such as `literesident`, and a registered model ID. Qoder's full tool loop should continue to use the documented direct Ollama path until tool forwarding is implemented.
 
