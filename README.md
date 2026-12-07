@@ -1,13 +1,34 @@
-<<<<<<< HEAD
 # LiteResident
 
 For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [LinkedIn](https://www.linkedin.com/in/ferdinjoe/) · Email: ferdinjoe@gmail.com
 
 LiteResident is a local-first, CPU-only inference service for Windows. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine.
 
+## New in this build: Qwen4-35B-A3B
+
+**`qwen4-35b-a3b-cpu` was added on 2026-12-06** — imported, sharded, loaded, and measured, not merely listed. It is the largest artifact this build can run and the first 256-expert mixture-of-experts profile in the registry.
+
+| Fact | Verified value |
+| --- | --- |
+| Source | `unsloth/Qwen4-35B-A3B-GGUF` `UD-IQ2_XXS`, two split files merged locally into one 23,396,782,240-byte GGUF (SHA-256 `70ea5163…09c346`); the Ollama store is untouched |
+| Shape | 41 layers (30 recurrent, 11 full-attention), 256 routed experts with 8 active per token, plus a lazily-read 10.73 GiB per-layer embedding table |
+| Runtime | one 11.34 GiB resident core plus 41 stream shards totalling 10.46 GiB, held in an 11,264 MiB mmap window |
+| Decode | **5.62 tokens/s** at 10 CPU threads — 0.88 under the old 9,216 MiB window, 4.21 at the global 16 threads |
+| Context | **32,768 tokens** (KV 83,968 bytes/token); a 4,997-token request returned HTTP 200 |
+| Memory | 9.34 GiB measured peak backend working set at 32,768 tokens (8.05 GiB at 4,096); 11.0 GiB recorded projection, inside the 20 GiB budget |
+| Shard lease | 40 maps, **0 evictions, 0 failures** on every verified run |
+
+How to use it:
+
+- **Chat UI** — choose `qwen4-35b-a3b-cpu` in the model menu; it loads on selection and evicts the previous model. `qwen38-27b-cpu` remains the default.
+- **API** — send `"model": "qwen4-35b-a3b-cpu"` to `/v1/chat/completions` (the app switches the resident model automatically).
+- **Qoder** — add an OpenAI-compatible custom model with base URL `http://127.0.0.1:7777/v1`, any non-empty API key, and model ID `qwen4-35b-a3b-cpu`.
+
+Limits, stated plainly: decode is memory-bandwidth bound, so fewer threads is faster; the routed experts are fused into one tensor per projection per layer, so the lease unit is a whole 238–464 MiB layer shard and a single expert cannot be leased; prompt processing runs at 21–27 tokens/s, so a long prompt takes minutes before the first token; tool calls are not forwarded, so Qoder gets prose, not an agent loop. 5.62 tokens/s suits an occasional long-form answer, not interactive chat. The full measurement record is in [docs/model_sharding.md](docs/model_sharding.md).
+
 ## Current status
 
-Implemented and verified: native dense-layer runtime sharding for all twelve registered profiles (the eleven audited text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
+Implemented and verified: **the Qwen4-35B-A3B 256-expert MoE profile** (imported from a locally merged GGUF, sharded, and measured on this machine), native dense-layer runtime sharding for all twelve registered profiles (the eleven audited text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
 
 There is no whole-model inference fallback. Configuration validation rejects whole-model resident, deep-tier, registry, and fallback backend selections, including environment overrides. If the native runtime, sidecar artifacts, RAM projection, or shard-status handshake is unavailable, LiteResident fails closed instead of silently bypassing sharding. Automatic deep routing remains **disabled**.
 
@@ -35,7 +56,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Models, backends, and sharding
 
-- Twelve registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, `qwen4-35b-a3b-cpu`.
+- Twelve registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, and **`qwen4-35b-a3b-cpu`** (256-expert MoE, added 2026-12-06 — see [New in this build](#new-in-this-build-qwen4-35b-a3b)).
 - A managed, patched `llama.cpp` runtime streams dense transformer-layer GGUF shards through a bounded Windows mmap window, so a 27B Q2 profile answers on a 32 GB machine.
 - Native runtime adoption across restarts: startup adopts an already-running shard server for the same artifact set instead of loading a second copy, and reaps a genuinely orphaned one.
 - Ollama and a self-started `llama-server` remain selectable backends in `config/settings.yaml`.
@@ -798,353 +819,3 @@ rather than looked up in a fixed list.
 - [Qwen3.8-27B model card](https://huggingface.co/Qwen/Qwen3.8-27B)
 - [Unsloth Qwen3.8-27B GGUF files](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF)
 - [Unsloth local deployment guide](https://unsloth.ai/docs/models/qwen3.8)
-<<<<<<< HEAD
-=======
-# Qwen CPU
-
-Local-first, CPU-only inference for the Qwen model family on a 32 GB Windows laptop.
-A FastAPI service plus a no-build browser UI, Native llama.cpp layer-shard streaming for
-local chat, an enforced RAM budget, deterministic document retrieval, a persistent token
-ledger, and optional cloud providers that stay off until you add a key.
-
-- **Loopback only.** Binds `127.0.0.1`, default port **7777**.
-- **No frontend build.** Plain HTML/CSS/JS served from `src/qwencpu/ui/`; no bundler, no CDN,
-  no external fonts.
-- **Secrets only in `.env`.** Never committed, never returned by the API, never logged.
-- **RAM safety first.** A model whose resident size cannot be established is refused, and so
-  is any load that would breach the budget or the free-RAM reserve.
-- **Qwen only.** `config/models.yaml` contains the seven Qwen profiles below and nothing else.
-
----
-
-## Requirements
-
-| Item | Version / note |
-| --- | --- |
-| OS | Windows 10/11 x64 (primary). No platform-locked logic outside the native sharding backend. |
-| Python | 3.12 |
-| Inference | The vendored `native/bin/llama-server.exe` build, or one you build from the pinned commit |
-| Source weights | Ollama's blob store is the convenient source; the Ollama server is not needed during native inference |
-| RAM | 32 GB host assumed by the shipped budget (20 GiB model budget, 2 GiB free after load) |
-
-Python dependencies: FastAPI, uvicorn, pydantic / pydantic-settings, PyYAML, httpx, psutil,
-python-dotenv, pypdf, python-multipart. Dev: pytest, ruff.
-
----
-
-## Quick start (Windows, PowerShell)
-
-```powershell
-# 0. From the project root (the directory holding pyproject.toml)
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-
-# 1. Settings and secrets
-Copy-Item .env.example .env      # edit only if you need overrides or cloud keys
-
-# 2. Install Ollama (if missing) and download every Qwen source in config/models.yaml
-.\.venv\Scripts\python.exe scripts\setup_ollama.py
-# inspect the plan first:  ... --dry-run
-# fetch only some:         ... --models qwen3:14b,qwen3.5:4b
-
-# 2b. Manual alternative: pull and import the sources yourself
-ollama list                      # qwen3.5:4b, qwen2.5:14b, qwen2.5-coder:7b/14b, qwen3:14b, ...
-$env:OLLAMA_MODELS = "$env:USERPROFILE\.ollama\models"
-ollama pull hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL          # separate 9.95 GB download
-.\.venv\Scripts\python.exe scripts\create_ollama_model.py --source hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL --name qwen38-27b-cpu --context 4096 --threads 16 --temperature 0.7 --top-p 0.8 --top-k 20 --apply
-
-# 3. Inventory sources and generate native runtime shards (writes data/runtime_shards/<model>/)
-.\.venv\Scripts\python.exe scripts\inventory_shards.py --context 4096
-.\.venv\Scripts\python.exe scripts\generate_runtime_shards.py
-
-# 4. Start the server and open the UI (detects a stale server on the port, verifies assets)
-.\.venv\Scripts\python.exe scripts\launch_chat.py
-```
-
-`setup_ollama.py` is idempotent and installs through winget on Windows, Homebrew on macOS and
-the official Ollama install script on Linux (`python scripts/setup_ollama.py` there). It pulls
-all seven registry sources and imports the two Hugging Face GGUFs under the app names
-`qwen38-27b-cpu` and `qwen4-35b-a3b-cpu`, which the shard inventory needs. The downloads are
-multi-gigabyte and stream Ollama's own progress; `--no-create` pulls without importing, and
-`--skip-install` requires an existing `ollama` executable.
-
-Detached server (no browser):
-
-```powershell
-.\.venv\Scripts\qwencpu.exe serve --host 127.0.0.1 --port 7777
-# or: .\.venv\Scripts\python.exe -m qwencpu.main serve --host 127.0.0.1 --port 7777
-```
-
-One-shot CLI chat without the service:
-
-```powershell
-.\.venv\Scripts\python.exe -m qwencpu.main chat --prompt "Explain KV-cache growth in two sentences"
-.\.venv\Scripts\python.exe -m qwencpu.main chat --prompt "..." --json   # includes peak RSS and tok/s
-```
-
-### Rebuilding the native runtime
-
-`native/bin/` ships the pinned, patched build (`windows-native-layer-stream-v1`). To rebuild:
-
-```powershell
-git clone https://github.com/ggml-org/llama.cpp .scratch\llama.cpp
-git -C .scratch\llama.cpp checkout 115deee8ecfbbacb1ab8a6137b62aac1f2f0724d
-.\.venv\Scripts\python.exe scripts\build_sharded_llama_cpp.py --checkout .scratch\llama.cpp --build-dir build
-Copy-Item .scratch\llama.cpp\build\bin\Release\* native\bin\ -Force
-```
-
-Requires Git, CMake and the Visual Studio C++ build tools. The patch is
-`native/llama-cpp-sharding.patch`.
-
----
-
-## Models
-
-Every profile is a Qwen model. `GB` here means GiB (2^30 bytes), matching Task Manager and
-psutil. `context` is the profile's window; every profile except Qwen4 uses 4,096 tokens.
-
-| Model ID | Role | Backend | Source | Quantization | Context | Projected RAM | Estimate |
-| --- | --- | --- | --- | --- | ---: | ---: | --- |
-| `qwen38-27b-cpu` | resident (default) | native sharded | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL` | UD-Q2_K_XL | 4,096 | 11.5 GB | **measured** |
-| `qwen3.5:4b` | resident | native sharded | Ollama tag `qwen3.5:4b` | Q4_K_M | 4,096 | 3.8 GB | **measured** |
-| `qwen2.5:14b` | resident | native sharded | Ollama tag `qwen2.5:14b` | Q4_K_M | 4,096 | 12.0 GB | configured |
-| `qwen2.5-coder:7b` | resident | native sharded | Ollama tag `qwen2.5-coder:7b` | Q4_K_M | 4,096 | 6.0 GB | configured |
-| `qwen2.5-coder:14b` | resident | native sharded | Ollama tag `qwen2.5-coder:14b` | Q4_K_M | 4,096 | 12.0 GB | configured |
-| `qwen3:14b` | resident | native sharded | Ollama tag `qwen3:14b` | Q4_K_M | 4,096 | 12.0 GB | configured |
-| `qwen4-35b-a3b-cpu` | resident, opt-in | native sharded | `hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XXS` | UD-IQ2_XXS | 32,768 | 11.0 GB | **measured** |
-
-Per-profile sampling defaults are temperature `0.7`, top-p `0.8`, top-k `20`, max-tokens `512`,
-thinking off. `qwen4-35b-a3b-cpu` alone pins `cpu_threads: 10` because its decode is
-memory-bandwidth bound (measured: 5.62 tok/s at 10 threads, 5.17 at 12, 4.21 at 16, 3.51 at 20).
-
-**Measured vs estimated — read the `estimate_source` column.**
-
-- `measured`: peak backend process-tree RSS was observed on this machine, rounded up. Measurement
-  dates and run shapes are in `config/models.yaml` notes.
-- `configured`: a deliberately conservative value typed by hand. It is a budget guard, not a
-  measured peak.
-- `remote`: a cloud provider runs the model; this machine reserves nothing, so the local RAM
-  guard does not apply.
-
-Never treat a configured number as a benchmark. Run `scripts/benchmark.py --model <id>` and copy
-the reported peak RSS (rounded up) into `estimated_ram_gb`, then set `estimate_source: measured`.
-
-`qwen4-35b-a3b-cpu` is opt-in: its 256 experts are fused into one tensor per layer, so the native
-runtime streams whole layer shards (238-464 MiB each), not individual experts. Prompt processing
-is slow (roughly 21-27 tokens/s), so a long prompt costs minutes before the first token. See
-[docs/model_sharding.md](docs/model_sharding.md).
-
----
-
-## API
-
-Base URL `http://127.0.0.1:7777`. No authentication because the bind is loopback-only.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/v1/chat/completions` | OpenAI-shaped chat, stream or non-stream |
-| GET | `/v1/models` | Selectable models from the registry |
-| POST | `/v1/models/load` | Preload a model (RAM guard applies) |
-| POST | `/v1/models/unload` | Unload one model, or all |
-| GET | `/health` | Backend reachability, RAM snapshot, budget |
-| GET | `/v1/status` | Health plus the last request's telemetry |
-| GET | `/v1/shards/status` | Native shard capability, counts, bytes, window, hits/misses/evictions/failures |
-| GET | `/v1/usage` | Persistent token ledger with rolling periods |
-| GET | `/v1/ui/bootstrap` | Model picker, providers, knowledge bases, RAM |
-| GET | `/v1/providers` | Built-in and runtime-connected cloud providers (never keys) |
-| POST/DELETE | `/v1/providers/external` | Connect or remove a vendor at runtime |
-| CRUD | `/v1/knowledge/bases[...]` | Named knowledge bases, sources, links |
-| POST/GET/DELETE | `/v1/attachments[...]` | Chat attachments through the same ingestion pipeline |
-
-### Streaming example
-
-```bash
-curl -N http://127.0.0.1:7777/v1/chat/completions \
-  -H "content-type: application/json" \
-  -d '{
-    "model": "qwen3.5:4b",
-    "messages": [{"role": "user", "content": "Name two uses of a KV cache."}],
-    "stream": true,
-    "max_tokens": 64
-  }'
-```
-
-Each token arrives as `data: {chunk}`. The **last** data event carries
-`choices[0].finish_reason` (`"stop"` or `"length"`), `usage`, and a `qwencpu` object with
-backend-accurate token counts, latency/TTFT/tokens-per-second, RSS and system-RAM telemetry, and
-any retrieved `sources` with `[S1]`-style ids. The stream ends with `data: [DONE]`.
-
-Truncated answers are continued automatically for a bounded number of turns; the final event
-still reports exactly one completion. Send a new request to abort a stream.
-
-### Non-stream example
-
-```bash
-curl -s http://127.0.0.1:7777/v1/chat/completions \
-  -H "content-type: application/json" \
-  -d '{"model":"qwen3.5:4b","messages":[{"role":"user","content":"Say hello in five words."}]}'
-```
-
-### Errors you should expect
-
-- `400 context_overflow` when a single prompt cannot fit even after trimming. The body names both
-  the estimated prompt size and the window.
-- `409` (or `400` for a remote reference) with a structured RAM decision when the guard refuses a
-  load. The decision includes the projection, its source, budget, available RAM and the reason.
-- Unknown request fields are ignored, so OpenAI clients that send `tools` or `tool_choice` get a
-  normal text answer instead of a validation error. **Tool calls are not forwarded**; the model
-  answers in prose. See [Qoder / OpenAI clients](#qoder--openai-clients).
-
----
-
-## Qoder / OpenAI clients
-
-Point any OpenAI-compatible client at this service:
-
-- **Base URL:** `http://127.0.0.1:7777/v1`
-- **API key:** any non-empty placeholder (for example `qwencpu`); there is no auth on loopback
-- **Model:** an exact ID from `/v1/models`, such as `qwen38-27b-cpu` or `qwen2.5-coder:7b`
-
-Python:
-
-```python
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:7777/v1", api_key="qwencpu")
-print(client.chat.completions.create(
-    model="qwen2.5-coder:7b",
-    messages=[{"role": "user", "content": "Write a Python one-liner that reverses a string."}],
-).choices[0].message.content)
-```
-
-Qoder (custom model dialog): choose an OpenAI-compatible provider, set the base URL above, the
-same placeholder key, and a registered model ID. Qoder's **agent/tool workflow is not supported
-through this service** because tool definitions are dropped. For a full Qoder coding-agent loop,
-use Qoder's direct Ollama connection instead (outside this app, without sharding or the RAM
-guard); use Qwen CPU when you want guarded local inference, citations, telemetry and the usage
-ledger.
-
----
-
-## Knowledge bases and attachments
-
-Ingestion is deterministic: text, Markdown, HTML, PDF (via pypdf) and tabular files are parsed
-without any model call. Create a named knowledge base from files or public links, or attach files
-to one chat turn; both use the same chunker and retriever. Answers that use retrieval cite the
-retrieved chunks as `[S1]`, `[S2]`, ... and the final event lists the matching `sources`.
-
-- Data lives under `data/knowledge/` and `data/indexes/` (git-ignored).
-- Upload limits, chunk sizes, top-k and attachment retention are in `config/settings.yaml`
-  (`retrieval:`).
-- Attachments are pruned on each chat request according to `attachment_retention_hours`.
-
-## Cloud providers (optional)
-
-Anthropic, Gemini and any OpenAI-compatible vendor are supported. Nothing is contacted until a
-key exists in `.env`. Models are referenced as `@provider:model-id`, where the id comes from that
-provider's own `/v1/providers/<name>/models` list; no vendor model id is assumed.
-
-You can also connect a vendor at runtime from **Connect a model** in the UI: the key is held in
-process memory only, and the provider file under `data/` never contains it. Remote models are
-exempt from the local RAM guard because nothing is allocated locally.
-
-## Launchers
-
-- `scripts/launch_chat.py` starts the service, adopts or refuses a stale server on the port,
-  verifies every asset the page loads, then opens the browser. Default port **7777**.
-- Prefer a detached server? Run `qwencpu serve --host 127.0.0.1 --port 7777`.
-
-## Environment overrides
-
-Settings live in `config/settings.yaml` and are validated strictly (unknown keys fail startup).
-Two override channels exist:
-
-- `QWENCPU_SETTINGS` — path to an alternative settings file.
-- `QWENCPU__<section>__<key>=value` — replace one scalar, from the process environment or `.env`
-  (the process environment wins). Example: `QWENCPU__HARDWARE__CPU_THREADS=12`.
-  The literal value `none` unsets an optional field.
-
----
-
-## Troubleshooting
-
-| Symptom | Cause and fix |
-| --- | --- |
-| `could not find config/settings.yaml` | Start from the project root, or set `QWENCPU_SETTINGS`. |
-| `Port 7777 is held by a Qwen CPU started before this UI was built` | Stop that server (Ctrl+C) and rerun the launcher; or run on another port. |
-| `/health` shows the native backend unreachable | `native/bin/llama-server.exe` is missing or not executable. Copy it from a build (see above) or fix `backends.llama_cpp_sharded.executable`. |
-| `unsupported native shard capability` | The binary is not the patched build. Rebuild with `scripts/build_sharded_llama_cpp.py`. |
-| `native mmap window mismatch` / `exceeded` | `shard_window_mib` does not match the live server, or a stream is larger than the window. Regenerate shards or raise the window deliberately. |
-| Load refused with `RAM use cannot be established` | Add `estimated_ram_gb` to the profile or use a backend that reports installed size. Never bypass this by guessing. |
-| Load refused with a budget reason | Another model is loaded, or the projection plus the free-RAM reserve exceeds the budget. Unload or pick a smaller profile. |
-| `400 context_overflow` | The single prompt is larger than the window. Shorten it; qwen4's profile has a wider 32,768-token window. |
-| Answers stop mid-code / open fence | The server continues automatically up to a bound; if it still truncates, raise `max_tokens`. Completion output is never silently dropped. |
-| Ollama pulls fail | Ollama is only a source for blobs here. Ensure `ollama list` works and `OLLAMA_MODELS` points at the real store. |
-
----
-
-## Performance — measured, not promises
-
-These are **previously measured** numbers from this machine and this native runtime; they are
-provenance for the RAM projections, not a guarantee of today's clock state. Details and
-withdrawn claims are recorded in [docs/performance_tuning.md](docs/performance_tuning.md).
-
-- **`qwen38-27b-cpu`**: at a 512 MiB window the stream thrashed and decode fell to
-  0.20-0.28 tok/s. Holding the stream mapped (9 GiB+ window) measured **0.886 ± 0.063 tok/s**
-  over 15 runs, 3.4 s TTFT, 10.18 GiB peak working set. Sustained throughput tracks CPU clock:
-  Windows reports roughly 70-78% of nominal during sustained inference.
-- **`qwen4-35b-a3b-cpu`**: 5.62 tok/s at 10 threads, a 69.4 s cold load at the old window,
-  4.21 tok/s at 16 threads. Prompt processing measured 21-27 tokens/s; a 4,997-token prompt
-  returned HTTP 200 but took 186.5 s to first token.
-- **`qwen3.5:4b`**: short native smoke runs completed with a 57.67 s cold load and 3.447 GB peak
-  process RSS (the 3.8 GB projection rounds that up).
-
-What is **estimated** rather than measured: the five `configured` RAM projections in the model
-table; KV-cache bytes per token for profiles other than Qwen4 (the runtime does not report a
-measured KV profile); and every number emitted by the simulation subsystem
-(`ModelShardManager`). The simulator is labelled synthetic throughout and is never used to answer
-chat.
-
----
-
-## Tests and verification
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m ruff check .
-node --check src\qwencpu\ui\app.js
-```
-
-The suite covers the registry, RAM guard, backends (mocked transports), streaming and
-continuation, context trimming/overflow, deterministic ingestion and retrieval, knowledge CRUD,
-attachments, the usage ledger, telemetry, providers, the Ollama setup script, shard
-inventory/generation and the UI contract. One opt-in live test is gated by `QWENCPU_RUN_INTEGRATION=1`.
-
-Last run on this machine (2026-12-06, Python 3.12): **651 passed, 1 skipped** in 118 s;
-`ruff check .` reported no findings; `node --check` passed for the single shipped script
-(`src/qwencpu/ui/app.js`).
-
-### Live verification (2026-12-06)
-
-The server ran on `127.0.0.1:7777` against the shipped native binary
-(`native/bin/llama-server.exe`, capability `windows-native-layer-stream-v1`) and the installed
-Qwen shard artifacts, with `GET /health` reporting the sharded backend reachable as
-`sharded-115deee8ecfb` and a 20 GB model budget.
-
-| Check | Observed |
-| --- | --- |
-| `GET /v1/models` | 7 entries, all Qwen: `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `qwen2.5:14b`, `qwen3.5:4b`, `qwen38-27b-cpu`, `qwen3:14b`, `qwen4-35b-a3b-cpu` |
-| Load `qwen3.5:4b` | 200 in 71.9 s, `num_gpu: 0`, 16 threads, 4096 context |
-| Streamed completion | HTTP 200 in 6.6 s; final chunk: 182 prompt tokens, 2 completion tokens, both `*_source: backend`; TTFT 3.11 s; 15.2 tok/s decode; 81.9 prompt tok/s; backend RSS 2.88 GB, peak 3.45 GB |
-| Second-model switch to `qwen38-27b-cpu` | 200 in 241.5 s; shard status: 65 stream shards / 8,807,383,040 stream bytes, 64 mapped shards / 8,456,372,224 mapped bytes, 447 hits, 64 misses, 0 evictions, 0 failures, 10.44 GB peak working set |
-| RAM guard | With `hardware.max_model_ram_gb` and `sharding.ram_budget_gb` both at 10, loading the 11.5 GB `qwen38-27b-cpu` was refused: HTTP 503 `ram_budget_exceeded`, `projected_ram_gb: 11.5`, `budget_gb: 10.0`, `minimum_free_after_load_gb: 2.0` |
-| `GET /v1/usage` | Today/all: 182 input, 2 output, 184 total, 1 request |
-| UI | Rendered at 1280×900 and 390×844 with no horizontal overflow on chat, usage and connect views; the phone layout keeps the suggestion titles, composer and RAM footer readable |
-
-See [docs/model_sharding.md](docs/model_sharding.md) for the sharding/architecture record, which
-separates verified native behaviour from simulation, and [docs/rolling_memory.md](docs/rolling_memory.md)
-for the external-memory library (not wired into the service routes).
->>>>>>> e922fda (v0.1.0 Update Real Qwen CPU)
-=======
-- [Google Gemma 4 E4B canonical chat template](https://huggingface.co/google/gemma-4-E4B-it/raw/main/chat_template.jinja)
->>>>>>> 2cd91ea (v0.1.4 Update QwenCPU)
