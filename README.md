@@ -152,7 +152,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Verification
 
-- **661 passed, 1 skipped** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor.
+- **665 passed, 1 skipped** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -649,7 +649,11 @@ curl -sS http://127.0.0.1:8000/v1/chat/completions `
   -d '{"model":"qwen38-27b-cpu","messages":[{"role":"user","content":"Explain evaporation in two sentences."}],"max_tokens":96,"stream":false}'
 ```
 
-Use the model name configured in `.env`. Set `"stream": true` for Server-Sent Events. A non-streaming response has this shape:
+Use the model name configured in `.env`. Set `"stream": true` for Server-Sent Events.
+
+The body is OpenAI-shaped and the parts real clients send are accepted: `content` may be a string or a list of parts (text parts are joined, non-text parts are dropped because every backend here is text-only), an assistant turn may carry `content: null` beside tool calls, and the `developer` role is read as `system`. Roles stop at `system`, `user`, `assistant` and `tool`, and the conversation must end on a `user` turn — this API answers a question, it does not continue a prefix. Anything outside those bounds is a `422` whose `error.message` names the bound, and the same reason lands in `data/logs/requests.jsonl` as `event: "rejected"` so it can be read after the client has forgotten it.
+
+A non-streaming response has this shape:
 
 ```json
 {
@@ -708,7 +712,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **661 passed, 1 skipped**, including 49 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 29 performance-profiling tests, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, and 45 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports; the focused sharding, inventory, generator, native-backend, and registry files measured **199 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **665 passed, 1 skipped**, including 49 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 29 performance-profiling tests, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, and 45 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports; the focused sharding, inventory, generator, native-backend, and registry files measured **199 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"
@@ -846,6 +850,8 @@ site look local. Every guard below is regression-tested in `tests/test_security.
 | Body ceiling + `411` for chunked | `api/hardening.py`, `api.max_request_body_bytes` | an unbounded or undeclared body buffered by the framework |
 | Request schema bounds | `api/schemas.py` | one request reserving the whole machine. A conversation past the ceiling is trimmed to its most recent 64 turns / 400k chars — oldest first, system prompt and live turn kept — and the response reports `context_trimmed`, so a long chat answers instead of being refused. A single turn over 100k chars is still rejected, as trimming cannot help there |
 | Validation errors in the error envelope | `api/app.py` | FastAPI's default `{"detail": […]}` 422, which the chat page cannot read and showed as a bare "Request failed (422)" |
+| Rejected bodies in telemetry | `api/app.py`, `telemetry/logging.py` | a 422 that leaves no trace: the request ID, the model asked for and the bound tripped are written to `data/logs/requests.jsonl` as `event: "rejected"` |
+| OpenAI request shapes | `models/base.py` | nothing, deliberately: a `content` part list, `content: null` on an assistant turn that only carries tool calls, and the `developer` role are the way real OpenAI clients send a body, so they are coerced to the text they carry (non-text parts dropped, every backend here is text-only) instead of refused as malformed. A conversation ending on an assistant turn is still a 422 — this API completes a user turn, it does not continue a prefix |
 | Strict CSP, `nosniff`, `X-Frame-Options`, `no-referrer`, `no-store` | `api/hardening.py` | injected inline script, clickjacking, referrer leakage; UI assets are external files, so no `unsafe-inline` is needed |
 | Docs UI disabled | `api/app.py` | a CDN-hosted Swagger bundle, which would be a cloud dependency this CSP cannot serve (`/openapi.json` stays) |
 | Connect-time SSRF pinning | `retrieval/documents.py` | a link that validates as public and then rebinds to private space, and `unix://` transports |

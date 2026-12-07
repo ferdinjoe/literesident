@@ -494,6 +494,13 @@ def create_app(
         message = f"{location}: {reason}" if location else reason
         if len(errors) > 1:
             message = f"{message} (and {len(errors) - 1} more problem(s) in this request)"
+        body = exc.body if isinstance(exc.body, dict) else {}
+        requested_model = body.get("model")
+        request.app.state.telemetry.record_rejection(
+            request_id=uuid4().hex,
+            model=requested_model if isinstance(requested_model, str) else None,
+            reason=message,
+        )
         return JSONResponse(
             status_code=422,
             content=ErrorResponse(

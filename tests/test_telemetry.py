@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from pathlib import Path
 
@@ -57,3 +58,30 @@ def test_rotating_logging_creates_expected_files(settings, tmp_path: Path):
         handler.flush()
     assert (logs_dir / "literesident.log").is_file()
     assert (logs_dir / "requests.jsonl").is_file()
+
+
+def test_rejections_are_recorded_as_their_own_event(settings, tmp_path: Path):
+    logs_dir = tmp_path / "logs"
+    configure_logging(settings, logs_dir)
+    settings.telemetry.log_prompts = False
+    service = TelemetryService(settings)
+    service.record_rejection(
+        request_id="reject-1",
+        model="test-model",
+        reason="message 1 is 100,001 characters, over the 100,000 allowed in one turn",
+    )
+    for handler in logging.getLogger("literesident.requests").handlers:
+        handler.flush()
+
+    rows = [
+        json.loads(line)
+        for line in (logs_dir / "requests.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["event"] == "rejected"
+    assert rows[0]["model"] == "test-model"
+    assert "100,000" in rows[0]["error"]
+    assert "prompt" not in rows[0]
+    # A rejection is not the last generation the API reported.
+    assert service.last_record is None

@@ -569,3 +569,70 @@ def test_lifespan_restores_a_native_runtime_left_by_a_previous_process(settings,
         pass
 
     assert calls == [True]
+
+
+def test_openai_content_parts_and_the_developer_role_reach_the_model(client):
+    test_client, resident, _ = client
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [
+                {"role": "developer", "content": "Answer briefly."},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Name the capital of France."},
+                        {"type": "image_url", "image_url": {"url": "https://example.invalid.png"}},
+                    ],
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200
+    assert resident.generate_options["prompt"] == "Name the capital of France."
+    assert resident.generate_options["system_prompt"] == "Answer briefly."
+
+
+def test_an_assistant_turn_without_content_is_history_not_a_rejection(client):
+    test_client, resident, _ = client
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [
+                {"role": "user", "content": "Read the file."},
+                {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1"}]},
+                {"role": "user", "content": "Now summarise it."},
+            ],
+        },
+    )
+    assert response.status_code == 200
+    assert resident.generate_options["prompt"] == "Now summarise it."
+    assert [message.content for message in resident.generate_options["context"]] == [
+        "Read the file.",
+        "",
+    ]
+
+
+def test_a_rejected_body_is_recorded_so_the_reason_survives_the_client(client, settings):
+    test_client, _, _ = client
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={"model": "test-model", "messages": [{"role": "user", "content": "x" * 100_001}]},
+    )
+    assert response.status_code == 422
+    assert "over the 100,000 allowed in one turn" in response.json()["error"]["message"]
+
+    rows = [
+        json.loads(line)
+        for line in (settings.paths.logs_dir / "requests.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    rejected = [row for row in rows if row["event"] == "rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["model"] == "test-model"
+    assert "100,000" in rejected[0]["error"]
+    assert all(row["event"] != "rejected" for row in rows if row["event"] == "generation")

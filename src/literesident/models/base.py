@@ -9,9 +9,9 @@ always append ``event.text``.
 from collections.abc import AsyncIterator
 from enum import StrEnum
 from time import perf_counter
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from literesident.config import BYTES_PER_GB
 
@@ -28,6 +28,33 @@ def has_unclosed_code_fence(text: str) -> bool:
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def openai_developer_role_is_system(cls, value: Any) -> Any:
+        return "system" if value == "developer" else value
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def flatten_openai_content_parts(cls, value: Any) -> Any:
+        """Take the text out of the shapes a real OpenAI client sends.
+
+        Agents post ``content`` as a part list, and an assistant turn that only carries tool
+        calls has ``content: null``. Both are valid bodies, and rejecting them made the
+        endpoint unusable for clients that advertise OpenAI compatibility. Non-text parts are
+        dropped because every backend here is text-only; the size bounds still apply to the
+        text that survives.
+        """
+        if value is None:
+            return ""
+        if isinstance(value, list):
+            texts = [
+                str(part["text"])
+                for part in value
+                if isinstance(part, dict) and part.get("type") == "text" and part.get("text")
+            ]
+            return "\n".join(texts)
+        return value
 
 
 class GenerationRequest(BaseModel):

@@ -139,6 +139,25 @@ class TelemetryService:
         )
         return record
 
+    def record_rejection(self, *, request_id: str, model: str | None, reason: str) -> None:
+        """Persist a body the API refused before any model saw it.
+
+        A 422 used to leave no trace: the response explained the bound, but once the client
+        dropped the body — or the page reloaded — nothing in ``requests.jsonl`` said a request
+        was rejected or why. This is that record.
+        """
+        record = TelemetryRecord(
+            request_id=request_id,
+            event="rejected",
+            model=model,
+            error=redact_error(reason, log_prompts=self._settings.telemetry.log_prompts),
+        )
+        if self._settings.telemetry.log_requests:
+            logging.getLogger("literesident.requests").info(
+                json.dumps(record.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
+            )
+        self._logger.info("request=%s rejected body: %s", request_id, record.error)
+
     @property
     def last_record(self) -> TelemetryRecord | None:
         return self._last_record.model_copy(deep=True) if self._last_record else None
