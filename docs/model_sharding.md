@@ -490,7 +490,8 @@ measure it on a profile the gate does allow:
 
 ```
 # config/settings.yaml -> backends.llama_cpp_sharded.warmup.enabled: true, then restart the service
-./.venv/Scripts/python.exe scripts/run_benchmark.py --paired --model mistral-7b --repeats 3
+./.venv/Scripts/python.exe scripts/benchmark_performance.py --model mistral:7b --repeats 3 \
+    --paired warm:cpu_threads=10 --paired cold:cpu_threads=10
 ```
 
 The `runs.csv` columns `warmup_state`, `warmup_seconds` and `cache_state` distinguish the arms;
@@ -873,8 +874,14 @@ host. The synthetic sweep below is what stands in for it.
 
 So the sweep below is generated routing (`--synthesize`, seed 0, 64 tokens, `--page-bytes 4096`) over
 measured bytes; `--shared-cache` was run separately. The hit rates are properties of the routing
-model, not of these routers. To rebuild either table: The hit rates are
-properties of the routing model, not of these routers:
+model, not of these routers. To rebuild either table:
+
+```
+./.venv/Scripts/python.exe scripts/expert_cache_sim.py \
+    --manifest data/runtime_shards/gpt-oss-20b/manifest.json --page-bytes 4096 \
+    --synthesize document-qa:uniform --synthesize lesson-plan:zipf \
+    --synthesize tamil-qa:task_affine --synthesize code-help:temporal
+```
 
 | profile | capacity | uniform | zipf | task_affine | temporal | MiB/token range |
 | --- | --- | --- | --- | --- | --- | --- |

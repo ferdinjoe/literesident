@@ -4,7 +4,64 @@ For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [Link
 
 LiteResident is a local-first, CPU-only inference service for Windows. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine.
 
-## New in this build: three more Ollama models (gpt-oss, DeepSeek-R1, Nemotron)
+## What makes it different
+
+Nothing here is a wrapper around `llama-server`. The value is in what happens when the weights do not fit, when a response stops early, or when a benchmark number looks too good.
+
+| Selling point | How it is actually enforced |
+| --- | --- |
+| **A 27B model answers on a 32 GB laptop.** | A patched llama.cpp maps only the dense-layer sidecar the current graph needs, inside a global byte-bounded LRU mmap window, and restores a virtual-address placeholder after eviction. Fifteen profiles run this way; the largest streamed set is 10.68 GiB against 11-14 GiB of free RAM. [src/literesident/models/sharded_llama_cpp.py](src/literesident/models/sharded_llama_cpp.py) |
+| **It refuses instead of quietly degrading.** | There is no whole-model fallback to configure away: validation rejects resident, deep-tier, registry and fallback selections *including environment overrides*. Missing artifacts, an unavailable binary, a failed shard-status handshake or a RAM projection miss produce an explicit error with the numbers that caused it. [src/literesident/models/guard.py](src/literesident/models/guard.py) |
+| **You learn before the five-minute load whether the window can work.** | The window admission rule compares the manifest's real stream bytes against the configured window and returns a verdict — `refused`, `shortfall_bytes`, `over_commit_bytes` — instead of letting you discover thrash at 0.2 tokens/s. [src/literesident/models/shard_admission.py:249](src/literesident/models/shard_admission.py#L249) |
+| **Answers finish.** | When a response stops because of a budget rather than a finish reason, generation continues automatically under a segment cap with repeated-text suppression, a typed **Continue** escape hatch, bounded history compaction so an over-long conversation is trimmed and reported rather than rejected, and stream validation before the final event so a truncated shard stream surfaces as an error. |
+| **A load reports what it is doing.** | `/v1/shards/status` carries the exact capability string, shard count and byte total, the window, maps/unmaps/evictions/failures, and `load_throughput`; a `warming` state and a sequential warm-up pass distinguish "slow volume" from "hung". A 427 s load labels itself as 41 MiB/s instead of looking broken. |
+| **A benchmark cannot hide the page cache.** | Every run is labelled cold or warm by actually probing the shard files, and `--paired` runs two configs alternately on the same prompt. This matters: identical arguments measured 74.49 and 153.05 prompt tokens/s at the two ends of one sweep. [src/literesident/performance/cache_probe.py:144](src/literesident/performance/cache_probe.py#L144), [src/literesident/performance/paired.py:61](src/literesident/performance/paired.py#L61) |
+| **The MoE question got answered with evidence, not a guess.** | An env-gated router-trace hook in the fork records the real selected-expert IDs per token per layer, and an offline simulator replays them — or four synthesised routing models where no trace exists — through LRU and LRU+task-affinity expert caches over a 1/2/4/6/8 GiB sweep at measured per-expert byte strides. Verdict: a perfect expert cache shortens gpt-oss's leased byte path by 4.0 % at best, and the answer moves only 0.1-0.5 % across four routing models, because 1,226 MiB/token of non-expert bytes cannot be leased away. Leasing is a footprint feature, not a speed one. [scripts/expert_cache_sim.py](scripts/expert_cache_sim.py) |
+| **Grounding without a model in the parse path.** | Ten document formats are parsed by deterministic local code — never by an LLM — with per-message attachments scoped to the turn that uploaded them, named knowledge bases built from files and public links, and `[S1]`-style citations back to the exact passage. [src/literesident/retrieval/documents.py](src/literesident/retrieval/documents.py) |
+| **Cloud models, on your terms, with nothing leaked.** | Nine authored vendors across three wire formats, addressed as `@provider:model-id`, offered only from the vendor's own live catalogue. A vendor missing from the list is registered from the UI at runtime with no config edit and no restart; its endpoint persists to a Git-ignored file and its key persists nowhere — not in a response body, a log, or a byte on disk. [src/literesident/models/external_providers.py](src/literesident/models/external_providers.py) |
+| **Restart costs no model time.** | Startup adopts an `llama-server` already running for the same artifact set instead of loading a second copy, and reaps a genuinely orphaned one. [src/literesident/models/resident.py](src/literesident/models/resident.py) |
+| **Zero-setup front end.** | The chat UI ships with the app: no build step, no CDN, no network fetch. Conversations, settings and theme live in that browser's `localStorage` and are never uploaded. 28 routes, one OpenAI-shaped error envelope, and a usage ledger that survives restarts. |
+| **Measured, or explicitly unavailable.** | KV-cache bytes, speculative acceptance and prefetch accuracy are reported as unavailable rather than estimated. Artifact migration is dry-run by default and hash-verified before it claims a copy. Nothing in this README is a number nobody read off this machine. |
+
+And what it deliberately does not claim: no GPU speedup (the native build reports `Available devices: (none)` on this host), no memory pinning, no speculative decoding, no automatic deep routing, and no quality ranking between profiles — registration proves the runtime executes a model, not that it answers well.
+
+## New in this build: tooling that can say no (2026-12-08)
+
+Five additions, all of them built to answer a question the earlier build could only guess at. None of them changes how an ordinary chat request is served: warm-up is off by default, the trace hook needs an environment variable, and the migration tool refuses to copy until you say `--apply`.
+
+| Addition | The measured result |
+| --- | --- |
+| **Window admission rule** | Compares a profile's real stream bytes against the configured mmap window *before* spawning. At the shipped 11,264 MiB: `gpt-oss:20b` admits with a 330 MiB margin, `qwen4-35b-a3b-cpu` with 557 MiB, and no installed profile is refused. The refusal text carries the numbers — the rule exists because a 6,144 MiB window on a 10,934 MiB stream silently decoded at 1.89 instead of 14.40 tokens/s. The GGUF header walk costs 0.05-0.82 s per core, runs in a worker thread, and is cached. [src/literesident/models/shard_admission.py](src/literesident/models/shard_admission.py) |
+| **Cache-state probe + paired A/B** | Every run is now labelled cold or warm by sampling the actual sidecars, and `--paired` refuses to average across cache states. This is not pedantry: all 15 profiles probed cold at the time of writing, at 16.0-125.0 MiB/s sample reads against a 450 MiB/s warm threshold. [src/literesident/performance/cache_probe.py](src/literesident/performance/cache_probe.py) |
+| **Post-load sequential warm-up** (opt-in, off) | The pass exists, reports `warming` in `/v1/shards/status` and the UI, and cancels cleanly — and the honest finding is that its own RAM gate disables it on exactly the profiles that need it: 6.78 GiB free against 10.68 GiB of gpt-oss stream, so it self-skips. All 15 profiles are 80.76 GiB, or 33.9 minutes of reading. [src/literesident/models/shard_warmup.py](src/literesident/models/shard_warmup.py) |
+| **Verified artifact migration** (dry-run first) | Ran against the real artifact set: 15 profiles, 117,055,365,748 bytes, destination free 482.93 GiB, `estimated copy time 45 min 42 s at 40.7 MiB/s`, `dry run: nothing was copied`. The estimate is flagged `estimate_is_model: true`; a profile is either complete and hash-verified or not adoptable at all; a source file is never opened for writing. [scripts/migrate_artifacts.py](scripts/migrate_artifacts.py) |
+| **Router-trace hook + expert-cache simulator** | Answers whether leasing one expert instead of a whole layer shard pays off. **It does not, for speed.** Across four routing models at an 8 GiB cache, gpt-oss's leased byte path spans 1,231.95-1,238.11 MiB/token — a 0.5 % spread — because 1,226 MiB/token of non-expert bytes cannot be leased away and the top-4 experts are only 50.56 MiB/token. Verdict: no-go on throughput, conditional go only as a RAM-footprint feature. [scripts/expert_cache_sim.py](scripts/expert_cache_sim.py) |
+
+Two things came out of the expert-cache study that are worth stating on the front page.
+
+**The fork's layout had to be measured, not assumed.** Expert stacks are contiguous, so an expert is addressable as `base + id * stride` — but gpt-oss's stride is 4,406,400 bytes and `4,406,400 % 4096 = 3200`, so an expert does not start on a page boundary and Windows can only map pages. qwen4's stride changes with depth (843,776 B for layers 0-31, 1,073,152 for 32-39, 1,769,472 for 40), all page multiples, so a lease table must be per layer rather than per model. The recorder also had to be re-pointed: this fork wires `MUL_MAT_ID` as `(weights, activations, ids)` while upstream uses `(ids, weights, activations)`, and reading `src[1]` produces a header-only trace with no error.
+
+**A missing measurement was turned into a product fact.** The live MoE capture never happened: the tracing server reached a 16.59 GiB working set *during load* with free RAM down to 1.65 GiB, because `load_tensors` maps every stream shard whole and only converts them to windowed placeholders afterwards. So `shard_window_mib` bounds the decode, never the load. The capture driver now enforces a free-RAM floor and terminates its own child, which is how both aborted runs ended. To keep the decision from waiting on that trace, the simulator synthesises routing (`--synthesize doc:temporal`), and the 0.1-0.5 % spread across four models is exactly what makes the answer insensitive to the missing data.
+
+```powershell
+# Stream bytes per profile, which is what a window has to cover
+.\.venv\Scripts\python.exe scripts\inventory_shards.py --context 4096
+
+# Cold-vs-warm-safe A/B of two configs on one prompt
+.\.venv\Scripts\python.exe scripts\benchmark_performance.py --model gpt-oss:20b `
+  --paired t10:cpu_threads=10 --paired t16:cpu_threads=16
+
+# Expert geometry read straight off the installed shards, then a capacity sweep
+.\.venv\Scripts\python.exe scripts\expert_cache_sim.py --dump-geometry `
+  --manifest data\runtime_shards\gpt-oss-20b\manifest.json
+.\.venv\Scripts\python.exe scripts\expert_cache_sim.py `
+  --manifest data\runtime_shards\gpt-oss-20b\manifest.json `
+  --synthesize document-qa:zipf --synthesize lesson-plan:task_affine --page-bytes 4096
+```
+
+The full record — geometry tables, the sweep, the five numbered go/no-go reasons, and the commands to capture a real trace once the service is stopped — is in [docs/model_sharding.md](docs/model_sharding.md), sections "Verified artifact migration", "Post-load shard warm-up", "Window admission rule" and "Router trace hook and the expert-cache model".
+
+## New in the 2026-12-07 build: three more Ollama models (gpt-oss, DeepSeek-R1, Nemotron)
 
 **`gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` were added on 2026-12-07** — pulled into the local Ollama store, inventoried from their real GGUF tensors, sharded, loaded, and measured on this 32 GB machine. `gpt-oss:20b` is the first OpenAI-authored profile in the registry and, at 10.68 GiB, now holds the largest streamed shard set; `deepseek-r1:14b` is the first profile registered with thinking left on; `nemotron-mini:4b` carries the smallest RAM projection in the registry and is the fastest profile measured through the native runtime at 19.3 tokens/s.
 
@@ -70,7 +127,7 @@ Limits, stated plainly: decode is memory-bandwidth bound, so fewer threads is fa
 
 ## Current status
 
-Implemented and verified: **three more Ollama profiles on this machine — `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b`** (pulled, inventoried, sharded, loaded, and measured on 2026-12-07), **the Qwen4-35B-A3B 256-expert MoE profile** (imported from a locally merged GGUF, sharded, and measured on this machine), native dense-layer runtime sharding for all fifteen registered profiles (the fourteen audited Ollama text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
+Implemented and verified: **three more Ollama profiles on this machine — `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b`** (pulled, inventoried, sharded, loaded, and measured on 2026-12-07), **the Qwen4-35B-A3B 256-expert MoE profile** (imported from a locally merged GGUF, sharded, and measured on this machine), native dense-layer runtime sharding for all fifteen registered profiles (the fourteen audited Ollama text-and-tool profiles plus the Qwen4 MoE text profile), RAM guardrails, a pre-spawn window admission rule, cache-state-aware paired benchmarking, dry-run-first verified artifact migration, an offline MoE expert-cache study with an explicit go/no-go, complete streaming generation, context compaction, bounded continuation, telemetry, FastAPI/OpenAI-compatible endpoints, a local chat UI, deterministic multi-format document ingestion (chat attachments and named knowledge bases built from files and public links) with `[S1]`-style citations, optional key-gated cloud models selected as `@provider:model-id`, cloud vendors connected at runtime from the chat UI without editing a config file, CLI tools, benchmarks, and tests. The separate `ModelShardManager` provides inventory, SSD/mmap shard accounting, cache/prefetch simulation, and five synthetic benchmark strategies; it is disabled by default and is not the chat executor.
 
 There is no whole-model inference fallback. Configuration validation rejects whole-model resident, deep-tier, registry, and fallback backend selections, including environment overrides. If the native runtime, sidecar artifacts, RAM projection, or shard-status handshake is unavailable, LiteResident fails closed instead of silently bypassing sharding. Automatic deep routing remains **disabled**.
 
@@ -98,15 +155,17 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Models, backends, and sharding
 
-- Fifteen registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, **`qwen4-35b-a3b-cpu`** (256-expert MoE, added 2026-12-06 — see [the 2026-12-06 build](#new-in-the-2026-12-06-build-qwen4-35b-a3b)), and **`gpt-oss:20b`**, **`deepseek-r1:14b`**, **`nemotron-mini:4b`** (added 2026-12-07 — see [New in this build](#new-in-this-build-three-more-ollama-models-gptoss-deepseek-r1-nemotron)).
+- Fifteen registered CPU profiles, each pinned to the native sharded backend with its own RAM estimate: `qwen38-27b-cpu`, `qwen3:14b`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen2.5-coder:7b`, `mistral:7b`, `phi4-mini:latest`, `gemma4:e4b`, `llama3.1:8b-instruct-q6`, `qwen3.5:4b`, `mashriram/sarvam-1:latest`, **`qwen4-35b-a3b-cpu`** (256-expert MoE, added 2026-12-06 — see [the 2026-12-06 build](#new-in-the-2026-12-06-build-qwen4-35b-a3b)), and **`gpt-oss:20b`**, **`deepseek-r1:14b`**, **`nemotron-mini:4b`** (added 2026-12-07 — see [the 2026-12-07 build](#new-in-the-2026-12-07-build-three-more-ollama-models-gpt-oss-deepseek-r1-nemotron)).
 - A managed, patched `llama.cpp` runtime streams dense transformer-layer GGUF shards through a bounded Windows mmap window, so a 27B Q2 profile answers on a 32 GB machine.
 - Native runtime adoption across restarts: startup adopts an already-running shard server for the same artifact set instead of loading a second copy, and reaps a genuinely orphaned one.
+- A sequential warm-up pass touches every stream shard after the core loads, and the status API carries a distinct `warming` state, so a cold artifact is not mistaken for a hung one. [src/literesident/models/shard_warmup.py](src/literesident/models/shard_warmup.py)
 - Ollama and a self-started `llama-server` remain selectable backends in `config/settings.yaml`.
 - A per-profile context window is reported from the registry, never inferred (4,096 in every profile except Qwen4's 32,768); an unknown window is omitted rather than guessed.
 
 ### RAM safety
 
 - Every load and every continuation segment is re-projected against the budget before it is allowed; an over-budget request fails closed with the numbers that produced the decision.
+- The **window admission rule** additionally checks the configured mmap window against the profile's real stream bytes and reports a shortfall or over-commit as a verdict, so an under-sized window is named before the load rather than as slow decode afterwards. [src/literesident/models/shard_admission.py](src/literesident/models/shard_admission.py)
 - No whole-model inference fallback exists, and configuration validation rejects whole-model resident, deep-tier, registry, and fallback selections, including environment overrides.
 - Cloud models bypass the guard because nothing is allocated locally, and the UI labels them as such.
 - Peak backend RSS is measured per generation and shown per answer.
@@ -137,7 +196,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 - 28 routes: OpenAI-compatible `POST /v1/chat/completions` (stream and non-stream), `GET /v1/models`, `POST /v1/models/load`, `POST /v1/models/unload`, `/health`, `/v1/status`, `/v1/shards/status`, `/v1/usage`, `/v1/ui/bootstrap`, attachments, knowledge bases, providers, and the external-vendor connect/remove pair.
 - Errors use one OpenAI-shaped envelope, including validation failures, so a client never parses two error dialects.
 - CLI: `literesident serve`, `chat`, `status`, `models`.
-- Scripts: `launch_chat.py` (starts the chat and refuses a stale server on the port), `build_sharded_llama_cpp.py`, `generate_runtime_shards.py`, `inventory_shards.py`, `create_ollama_model.py`, `benchmark.py`, `benchmark_performance.py`, `benchmark_rolling_memory.py`.
+- Scripts: `launch_chat.py` (starts the chat and refuses a stale server on the port), `build_sharded_llama_cpp.py`, `generate_runtime_shards.py`, `inventory_shards.py`, `create_ollama_model.py`, `setup_ollama.py`, `benchmark.py`, `benchmark_performance.py`, `benchmark_shards.py`, `benchmark_rolling_memory.py`, `migrate_artifacts.py` (dry-run by default, hash-verified), `expert_cache_sim.py` (offline expert-cache replay).
 
 ### Telemetry
 
@@ -148,11 +207,13 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 - `ModelShardManager`: GGUF inventory, SSD/mmap shard accounting, cache and prefetch simulation, and five synthetic strategies, each streamed as produced and validated before completion. It is a separate subsystem and disabled by default.
 - A read-only hardware and acceleration profiler, five-run measured prompts, performance-reality checks, and a bounded context optimizer.
+- **Cache-state-aware measurement**: a page-cache probe labels each run cold or warm, and `--paired` runs two configs alternately on the same prompt so a result cannot be a cache artifact. `scripts/benchmark_performance.py --paired t10:cpu_threads=10 --paired t16:cpu_threads=16`.
+- **An expert-cache study that could say no.** An opt-in router-trace hook in the fork records the real selected-expert IDs per token per layer; `scripts/expert_cache_sim.py` replays traces — or four synthetic routing models when no trace exists — through LRU and LRU+task-affinity caches over a 1/2/4/6/8 GiB sweep at measured per-expert byte strides, and returns hit rate, bytes/token, a decode ceiling and an explicit go/no-go. Findings and the leasing decision: [docs/model_sharding.md](docs/model_sharding.md).
 - `literesident.memory.rolling_memory`: an append-only session transcript, bounded digest compaction, cited recall of prior turns, and segment regeneration, driven today by its own benchmark rather than the chat route.
 
 ### Verification
 
-- **666 passed, 1 skipped** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor.
+- **842 passed, 1 skipped in 269.78 s** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -226,17 +287,30 @@ literesident/
 │   ├── chat_templates/
 │   ├── models/
 │   │   ├── sharded_llama_cpp.py
+│   │   ├── shard_admission.py
+│   │   ├── shard_warmup.py
+│   │   ├── external_providers.py
+│   │   ├── artifact_migration.py
 │   │   └── sharding/
+│   ├── performance/
+│   │   ├── benchmark.py
+│   │   ├── cache_probe.py
+│   │   ├── paired.py
+│   │   └── bottleneck.py
+│   ├── memory/rolling_memory.py
+│   ├── retrieval/
 │   ├── telemetry/
 │   ├── api/
-│   └── router/ retrieval/ packs/ verification/ cache/ speculation/ ui/
+│   └── router/ packs/ verification/ cache/ speculation/ ui/
 ├── scripts/
 │   ├── create_ollama_model.py
 │   ├── build_sharded_llama_cpp.py
 │   ├── generate_runtime_shards.py
+│   ├── inventory_shards.py
+│   ├── migrate_artifacts.py
+│   ├── expert_cache_sim.py
 │   ├── benchmark.py
 │   ├── benchmark_performance.py
-│   ├── inventory_shards.py
 │   ├── benchmark_shards.py
 │   └── launch_chat.py
 └── tests/
@@ -716,7 +790,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **666 passed, 1 skipped**, including 49 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 29 performance-profiling tests, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, and 46 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports; the focused sharding, inventory, generator, native-backend, and registry files measured **199 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **842 passed, 1 skipped in 269.78 s**, including 51 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 46 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 48 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 50 expert-cache-simulator tests. The focused sharding, inventory, generator, native-backend, and registry files measured **204 tests**, and Ruff passed across `src`, `scripts`, and `tests`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"
@@ -894,12 +968,14 @@ rather than looked up in a fixed list.
 
 ## Assumptions and limits
 
-- The checked chat configuration uses Qwen3.8-27B at `UD-Q2_K_XL`; nine additional audited text-and-tool profiles are registered, with `qwen3.5:4b` retained as the lighter option.
+- The checked chat configuration uses Qwen3.8-27B at `UD-Q2_K_XL`; fourteen additional audited text-and-tool profiles are registered, plus the `qwen4-35b-a3b-cpu` MoE text profile, with `qwen3.5:4b` retained as the lighter option.
 - CPU thread count, model tags, endpoints, context size, and RAM limits are configurable.
 - The local web UI is active, and so is local retrieval for chat attachments and knowledge bases. Capability packs, verification, semantic caching, automatic deep routing, and speculative decoding remain later milestones and are not active.
 - Retrieval is lexical (BM25-inspired scoring over tokenized chunks), not embeddings or a vector index. It needs some wording from the question to match, so a paraphrase that shares no terms with a source can miss it; no model file, index, or download is required and nothing leaves the machine.
 - Qwen3.8-27B has a verified 9.95 GB source artifact. Its native text sidecars exclude unsupported vision and MTP tensors; the full source blob remains unchanged.
 - The full Qwen3.8 family, including the 2.4T-A95B model, cannot run locally on this hardware. The planned fallback is resident-plus-retrieval, with an explicitly configured remote teacher only for optional generation/evaluation—not the default runtime.
+- **`shard_window_mib` bounds the decode, never the load.** `load_tensors` maps every stream shard whole and only converts them to windowed placeholders once the tensors exist, so a MoE model's load-time peak sits above the window (gpt-oss reached a 16.59 GiB working set while still loading). That is why a live MoE router trace has not been captured on this host: with qwen4 served, the gpt-oss artifact has no room to load. The expert-cache conclusions are therefore synthesised-routing models over measured bytes, labelled as models rather than measurements.
+- Throughput here is limited by the byte path, not by CPU flags. The artifacts sit on a volume that reads at 40.7 MiB/s against 4,586.7 MiB/s on NVMe, and batch, attention, affinity, polling and priority settings all measured inside the baseline band. Moving `data/runtime_shards` to faster media is the only change with a large ceiling available.
 
 ## Model references
 
