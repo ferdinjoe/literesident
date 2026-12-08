@@ -161,6 +161,50 @@ def test_profile_without_a_thread_override_keeps_the_global_setting(settings, mo
     assert backend.requests[0].num_thread == settings.hardware.cpu_threads
 
 
+def test_profile_native_tuning_reaches_the_backend_request(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+                batch_size=4096,
+                ubatch_size=1024,
+                batch_threads=4,
+                flash_attn="auto",
+            )
+        },
+    )
+    asyncio.run(resident.generate("Hello", max_tokens=32))
+    request = backend.requests[0]
+    assert (request.batch_size, request.ubatch_size, request.batch_threads) == (4096, 1024, 4)
+    assert request.flash_attn == "auto"
+
+
+def test_generation_without_a_profile_leaves_tuning_to_the_native_default(settings, monkeypatch):
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(
+        monkeypatch,
+        settings,
+        {"ollama": backend},
+        model_specs={
+            "test-model": ModelSpec(
+                name="test-model",
+                estimated_ram_gb=0.5,
+                estimate_source=EstimateSource.MEASURED,
+            )
+        },
+    )
+    asyncio.run(resident.generate("Hello", max_tokens=32))
+    request = backend.requests[0]
+    assert request.batch_size is request.ubatch_size is request.batch_threads is None
+    assert request.flash_attn is None
+
+
 def test_unreachable_primary_selects_fallback(settings, monkeypatch):
     primary = FakeBackend("ollama", reachable=False)
     fallback = FakeBackend(

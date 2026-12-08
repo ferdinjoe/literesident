@@ -43,8 +43,96 @@ from literesident.models.http_utils import (
 )
 from literesident.models.openai_compat import OpenAiCompatBackend
 from literesident.models.registry import same_model_name
+from literesident.models.shard_admission import (
+    ExpertMetadata,
+    WindowAdmission,
+    evaluate_window_admission,
+    read_gguf_experts,
+    stream_bytes_of,
+)
+from literesident.models.shard_warmup import (
+    WarmupProgress,
+    WarmupState,
+    describe_progress,
+    disabled_progress,
+    shard_paths_for,
+    sidecar_bytes,
+    warm_shards,
+)
 
 logger = logging.getLogger(__name__)
+
+#: The llama.cpp tuning a profile may pin, in the order the runtime stores its signature.
+#: A profile that names none of these spawns exactly as it did before per-profile tuning
+#: existed: the flag is omitted and llama.cpp applies its own default.
+TUNING_FLAGS: tuple[tuple[str, str], ...] = (
+    ("--batch-size", "batch_size"),
+    ("--ubatch-size", "ubatch_size"),
+    ("--threads-batch", "batch_threads"),
+    ("--flash-attn", "flash_attn"),
+)
+
+#: One entry per flag in :data:`TUNING_FLAGS`, as llama.cpp was told to run it.
+NativeTuning = tuple[str | int | None, ...]
+
+#: What a server running entirely on llama.cpp's own defaults looks like.
+DEFAULT_NATIVE_TUNING: NativeTuning = (None, None, None, None)
+
+#: process, port, core artifact, context size, tuning.
+NativeProcessInfo = tuple[psutil.Process, int, str, int | None, NativeTuning]
+
+
+def native_tuning_flags(request: GenerationRequest) -> list[str]:
+    flags: list[str] = []
+    for flag, attribute in TUNING_FLAGS:
+        value = getattr(request, attribute)
+        if value is not None:
+            flags.extend((flag, str(value)))
+    return flags
+
+
+def native_tuning_signature(cmdline: list[str]) -> NativeTuning:
+    """Read the tuning a running server was spawned with, so a config change forces a restart.
+
+    An absent flag means that server is running llama.cpp's default for it, which is what a
+    profile that pins nothing asks for; the two therefore compare equal.
+    """
+    parsed: list[str | int | None] = []
+    for flag, attribute in TUNING_FLAGS:
+        try:
+            index = cmdline.index(flag)
+        except ValueError:
+            parsed.append(None)
+            continue
+        raw = cmdline[index + 1] if index + 1 < len(cmdline) else None
+        if raw is None:
+            parsed.append(None)
+        elif attribute == "flash_attn":
+            parsed.append(raw)
+        else:
+            parsed.append(int(raw) if raw.isdigit() else None)
+    return tuple(parsed)
+
+
+def load_throughput(artifact_bytes: int, load_latency_s: float | None) -> dict[str, Any]:
+    """Divide the whole artifact by the measured load time.
+
+    A load does not necessarily read every byte - the shards are mapped, not slurped, so a page it
+    never touches costs nothing here - which makes this an apparent rate rather than a device
+    benchmark. It still separates the two things an operator cannot otherwise tell apart: gpt-oss
+    loading at 47 MiB/s from a cold volume, and the same artifact reloading at 8,582 MiB/s once the
+    page cache holds it. On 2026-12-07 that volume measured 41 MiB/s against 4,587 MiB/s on the
+    machine's other drive, and no llama.cpp thread, batch, affinity or load-mode flag moved
+    generation speed out of noise.
+    """
+    if artifact_bytes <= 0 or not load_latency_s:
+        return {"artifact_bytes": artifact_bytes, "apparent_mib_per_s": None}
+    mib_per_s = artifact_bytes / 2**20 / load_latency_s
+    return {
+        "artifact_bytes": artifact_bytes,
+        "apparent_mib_per_s": round(mib_per_s, 1),
+        "seconds_per_gib": round(1024.0 / mib_per_s, 2),
+    }
 
 
 class RuntimeShardFile(BaseModel):
@@ -150,6 +238,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         self._adopted: psutil.Process | None = None
         self._adopted_create_time = 0.0
         self._native_ctx_tokens: int | None = None
+        self._native_tuning: NativeTuning | None = None
         self._log_task: asyncio.Task[None] | None = None
         self._log_lines: deque[str] = deque(maxlen=80)
         self._active_manifest: RuntimeShardManifest | None = None
@@ -157,6 +246,92 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         self._origin: str | None = None
         self._load_latency_s: float | None = None
         self._manifest_errors: list[str] = []
+        self._warmup: WarmupProgress | None = None
+        self._warmup_stop = asyncio.Event()
+        self._expert_cache: dict[str, ExpertMetadata] = {}
+
+    def _expert_metadata(
+        self, manifest_file: Path, manifest: RuntimeShardManifest
+    ) -> ExpertMetadata:
+        """Read the routed-expert count out of the core the native server is about to load.
+
+        Cached by path, size and mtime because walking the header costs about a second on a cold
+        volume while the status route is polled continuously, and keyed by mtime so a regenerated
+        or migrated artifact is not answered from a stale verdict.
+        """
+        core = self._artifact_path(manifest_file.parent.resolve(), manifest.core)
+        try:
+            stat = core.stat()
+            key = f"{core}|{stat.st_size}|{stat.st_mtime_ns}"
+        except OSError:
+            key = f"{core}|unreadable"
+        cached = self._expert_cache.get(key)
+        if cached is not None:
+            return cached
+        metadata = read_gguf_experts(core, manifest.architecture)
+        if len(self._expert_cache) > 16:
+            self._expert_cache.clear()
+        self._expert_cache[key] = metadata
+        return metadata
+
+    async def _window_admission(
+        self, manifest_file: Path, manifest: RuntimeShardManifest
+    ) -> WindowAdmission:
+        """Whether this window can stream this manifest, using only the artifact's numbers.
+
+        The GGUF read goes through a worker thread: the status route calls this on every poll, and
+        a second of header walking on the event loop would stall the stream it is watching.
+        """
+        config = self._executor.admission
+        metadata = await asyncio.to_thread(self._expert_metadata, manifest_file, manifest)
+        return evaluate_window_admission(
+            window_bytes=self._window_bytes,
+            stream_bytes=stream_bytes_of(manifest.files),
+            metadata=metadata,
+            free_ram_bytes=psutil.virtual_memory().available,
+            reserve_bytes=round(
+                self._settings.hardware.min_free_after_load_gb * BYTES_PER_GB
+            ),
+            enforce_moe_window=config.refuse_moe_under_window,
+            check_page_residency=config.report_page_pressure,
+        )
+
+    async def _warm_after_load(self, manifest_file: Path) -> None:
+        """Sequentially read the stream sidecars so the decode path finds them in RAM.
+
+        Runs after the native server is ready, so the load time the status reports stays the load
+        time, and before the first chat request is streamed, so that request waits on the pass
+        rather than on 40.7 MiB/s shard fetches mid-decode. Nothing here can fail a load: the pass
+        swallows its own errors, and ``_stop_process_locked`` flips the event its thread polls.
+        """
+        config = self._executor.warmup
+        if not config.enabled:
+            self._warmup = disabled_progress()
+            return
+        paths = shard_paths_for(manifest_file)
+        self._warmup_stop.clear()
+
+        def stop_requested() -> bool:
+            # Also ends the pass when the server it warmed for has been stopped or swapped: the
+            # manifest reference is cleared by _stop_process_locked.
+            return self._warmup_stop.is_set() or self._manifest_file != manifest_file
+
+        progress = WarmupProgress(chunk_bytes=config.chunk_bytes, files_total=len(paths))
+        progress.bytes_total = sidecar_bytes(paths)
+        self._warmup = progress
+        await warm_shards(
+            paths,
+            chunk_bytes=config.chunk_bytes,
+            manifest_file=manifest_file,
+            progress=progress,
+            skip_when_warm=config.skip_when_warm,
+            require_free_ram=config.require_free_ram,
+            should_stop=stop_requested,
+        )
+        if progress.state is WarmupState.FAILED:
+            logger.warning(
+                "shard warm-up failed, continuing with a cold page cache: %s", progress.error
+            )
 
     @property
     def active_model_name(self) -> str | None:
@@ -233,17 +408,32 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             )
         ]
 
+    def _launch_differs(self, request: GenerationRequest) -> bool:
+        """Whether the live native server was started with something other than this profile asks.
+
+        Context size and every tuning flag are spawn-time arguments, so a server left by an
+        earlier run — or by a config the operator has since edited — cannot be reused for a
+        profile it was not started for. An unreadable value stays as it is rather than
+        forcing a reload of a 10+ GB model on a guess.
+        """
+        ctx_changed = self._native_ctx_tokens is not None and (
+            self._native_ctx_tokens != request.context_tokens
+        )
+        if ctx_changed:
+            return True
+        if self._native_tuning is None:
+            return False
+        return self._native_tuning != native_tuning_signature(native_tuning_flags(request))
+
     async def preload(self, request: GenerationRequest) -> None:
+        warm_manifest: Path | None = None
         async with self._process_lock:
             manifest_file, manifest = self._manifest_for(request.model)
             self._validate_files(manifest_file, manifest)
             if not self._is_process_alive():
                 await self._restore_locked()
             if self._is_process_alive() and self._active_manifest == manifest:
-                if (
-                    self._native_ctx_tokens is not None
-                    and self._native_ctx_tokens != request.context_tokens
-                ):
+                if self._launch_differs(request):
                     await self._stop_process_locked()
                 else:
                     try:
@@ -257,6 +447,11 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
                         return
                     except BackendError:
                         await self._stop_process_locked()
+            admission = await self._window_admission(manifest_file, manifest)
+            if admission.refused:
+                # Raised before the stop below: this is a verdict on the config being asked to
+                # load, so a model that is already running and serving keeps running.
+                raise BackendError(admission.refusal)
             await self._stop_process_locked()
             started = time.perf_counter()
             try:
@@ -266,7 +461,13 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             except (asyncio.CancelledError, Exception):
                 await self._stop_process_locked()
                 raise
+            # Set before the warm-up pass so load_throughput keeps describing the load alone.
             self._load_latency_s = time.perf_counter() - started
+            warm_manifest = manifest_file
+        # Outside the lock on purpose: an unload must be able to reach _stop_process_locked to
+        # cancel the pass, and the pass only reads files that belong to the server already running.
+        if warm_manifest is not None:
+            await self._warm_after_load(warm_manifest)
 
     async def restore(self) -> dict[str, Any]:
         """Adopt a native server left by a previous process, or reap a leaked one.
@@ -341,15 +542,35 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
 
     async def shard_status(self) -> dict[str, Any]:
         status = self._empty_status()
+        pins = self._native_tuning or DEFAULT_NATIVE_TUNING
         status.update(
             {
                 "active_model": self._active_manifest.model if self._active_manifest else None,
+                "manifest_file": str(self._manifest_file) if self._manifest_file else None,
                 "load_latency_s": self._load_latency_s,
                 "executable": str(self._executable),
                 "artifacts_root": str(self._artifacts_root),
                 "adopted": self._adopted is not None,
+                # The tuning the live server was really spawned with. An edited profile that has
+                # not taken effect yet shows up here instead of having to be inferred.
+                "native_tuning": {
+                    attribute: value
+                    for (_, attribute), value in zip(TUNING_FLAGS, pins, strict=True)
+                },
+                "load_throughput": self._load_throughput(),
+                "warmup": None if self._warmup is None else self._warmup.to_dict(),
+                "warming": self._warmup is not None and self._warmup.is_running,
+                "warmup_label": describe_progress(self._warmup),
             }
         )
+        if self._active_manifest is not None and self._manifest_file is not None:
+            # Recomputed per poll because the free-RAM half of the verdict is a live quantity; the
+            # GGUF half is cached, so this costs a psutil read and a dict lookup once the first
+            # poll has paid for the header.
+            admission = await self._window_admission(self._manifest_file, self._active_manifest)
+            status["admission"] = admission.to_dict()
+            status["admission_state"] = admission.state
+            status["admission_label"] = admission.label
         if not self._is_process_alive():
             return status
         if self._active_manifest is not None and self._load_latency_s is None:
@@ -369,6 +590,14 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         status.update(native)
         status["loading"] = False
         return status
+
+    def _load_throughput(self) -> dict[str, Any]:
+        if self._active_manifest is None:
+            return load_throughput(0, None)
+        return load_throughput(
+            sum(item.size_bytes for item in self._active_manifest.files),
+            self._load_latency_s,
+        )
 
     def _load_manifests(self) -> list[tuple[Path, RuntimeShardManifest]]:
         if not self._artifacts_root.is_dir():
@@ -471,7 +700,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         }
         adopted_model: str | None = None
         reaped = 0
-        for process, port, core, ctx in self._managed_processes():
+        for process, port, core, ctx, tuning in self._managed_processes():
             if self._owner_alive(process):
                 logger.warning(
                     "leaving native llama-server pid %s alone: its owner is still running",
@@ -498,7 +727,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
                 if await self._terminate_process(process):
                     reaped += 1
                 continue
-            self._adopt(process, origin, port, ctx, entry[0], entry[1])
+            self._adopt(process, origin, port, ctx, tuning, entry[0], entry[1])
             adopted_model = entry[1].model
             logger.info(
                 "adopted native llama-server pid %s on port %s for %s",
@@ -517,7 +746,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             "error": None,
         }
 
-    def _managed_processes(self) -> list[tuple[psutil.Process, int, str, int | None]]:
+    def _managed_processes(self) -> list[NativeProcessInfo]:
         processes: list[psutil.Process] = []
         try:
             processes.extend(
@@ -531,7 +760,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
                 processes.append(psutil.Process(state_pid))
             except psutil.Error:
                 self._clear_state()
-        found: list[tuple[psutil.Process, int, str, int | None]] = []
+        found: list[NativeProcessInfo] = []
         seen: set[int] = set()
         for process in processes:
             describe = self._describe_native_process(process)
@@ -543,9 +772,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             found.append(describe)
         return found
 
-    def _describe_native_process(
-        self, process: psutil.Process
-    ) -> tuple[psutil.Process, int, str, int | None] | None:
+    def _describe_native_process(self, process: psutil.Process) -> NativeProcessInfo | None:
         try:
             info = getattr(process, "info", None)
             exe = (info or {}).get("exe") or process.exe()
@@ -559,17 +786,19 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         parsed = self._parse_native_command([str(item) for item in cmdline])
         if parsed is None:
             return None
-        port, core, ctx = parsed
+        port, core, ctx, tuning = parsed
         try:
             core_path = Path(core).resolve()
         except (OSError, RuntimeError):
             return None
         if not core_path.is_relative_to(self._artifacts_root):
             return None
-        return process, port, str(core_path), ctx
+        return process, port, str(core_path), ctx, tuning
 
     @staticmethod
-    def _parse_native_command(cmdline: list[str]) -> tuple[int, str, int | None] | None:
+    def _parse_native_command(
+        cmdline: list[str],
+    ) -> tuple[int, str, int | None, NativeTuning] | None:
         def value(flag: str) -> str | None:
             try:
                 index = cmdline.index(flag)
@@ -591,7 +820,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             return None
         ctx_text = value("--ctx-size")
         ctx = int(ctx_text) if ctx_text and ctx_text.isdigit() else None
-        return port, core, ctx
+        return port, core, ctx, native_tuning_signature(cmdline)
 
     @staticmethod
     def _owner_alive(process: psutil.Process) -> bool:
@@ -612,6 +841,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         origin: str,
         port: int,
         ctx: int | None,
+        tuning: NativeTuning,
         manifest_file: Path,
         manifest: RuntimeShardManifest,
     ) -> None:
@@ -620,6 +850,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         self._adopted = process
         self._adopted_create_time = created
         self._native_ctx_tokens = ctx
+        self._native_tuning = tuning
         self._active_manifest = manifest
         self._manifest_file = manifest_file
         self._origin = origin
@@ -770,6 +1001,7 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             "--parallel",
             "1",
             "--no-warmup",
+            *native_tuning_flags(request),
         ]
         if manifest.chat_template_file:
             template = self._artifact_path(
@@ -794,6 +1026,9 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         self._adopted = None
         self._adopted_create_time = 0.0
         self._native_ctx_tokens = request.context_tokens
+        # Read back from the command itself so a server this run spawned and a server it adopted
+        # are compared by the same rule.
+        self._native_tuning = native_tuning_signature([str(item) for item in command])
         self._active_manifest = manifest
         self._manifest_file = manifest_file
         self._origin = origin
@@ -962,6 +1197,9 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             )
 
     async def _stop_process_locked(self) -> None:
+        # A warming thread checks this before every chunk, so stopping the server also stops the
+        # pass that is reading for it instead of waiting out a multi-minute read.
+        self._warmup_stop.set()
         process = self._process
         if process is not None and process.returncode is None:
             with suppress(ProcessLookupError):
@@ -986,10 +1224,12 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
         self._adopted = None
         self._adopted_create_time = 0.0
         self._native_ctx_tokens = None
+        self._native_tuning = None
         self._active_manifest = None
         self._manifest_file = None
         self._origin = None
         self._load_latency_s = None
+        self._warmup = None
         self._clear_state()
 
     def _log_tail(self) -> str:
@@ -1001,6 +1241,9 @@ class ShardedLlamaCppBackend(OpenAiCompatBackend):
             "runtime_attached": False,
             "loading": False,
             "capability": None,
+            "admission": None,
+            "admission_state": None,
+            "admission_label": "",
             "model_path": "",
             "stream_shards": 0,
             "stream_bytes": 0,

@@ -10,9 +10,10 @@ from enum import StrEnum
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from literesident.config import BackendName, is_provider_backend
+from literesident.models.base import FlashAttnMode
 
 
 class RegistryError(Exception):
@@ -53,8 +54,24 @@ class ModelSpec(BaseModel):
     max_tokens: int | None = Field(None, ge=1)
     thinking: bool | None = None
     cpu_threads: int | None = Field(None, ge=1)
+    batch_size: int | None = Field(None, ge=1)
+    ubatch_size: int | None = Field(None, ge=1)
+    batch_threads: int | None = Field(None, ge=1)
+    flash_attn: FlashAttnMode | None = None
     scrub_chatml_markers: bool = False
     notes: str | None = None
+
+    @model_validator(mode="after")
+    def native_tuning_is_coherent(self) -> "ModelSpec":
+        if (
+            self.batch_size is not None
+            and self.ubatch_size is not None
+            and self.ubatch_size > self.batch_size
+        ):
+            raise ValueError(
+                f"{self.name}: ubatch_size {self.ubatch_size} exceeds batch_size {self.batch_size}"
+            )
+        return self
 
     @property
     def runs_remotely(self) -> bool:
@@ -133,6 +150,29 @@ class ModelRegistry:
         if spec is not None:
             return spec
         return self._specs.get(normalize_model_name(stripped))
+
+    def _resolve_key(self, name: str) -> str:
+        stripped = name.strip()
+        if stripped in self._specs:
+            return stripped
+        normalized = normalize_model_name(stripped)
+        return normalized if normalized in self._specs else stripped
+
+    def set_spec(self, name: str, spec: ModelSpec | None) -> ModelSpec | None:
+        """Replace (or with ``None``, remove) one entry for this process only.
+
+        The registry object is mutated in place so every holder of it - the RAM guard and the
+        backends alike - sees the change. ``config/models.yaml`` is never written from here;
+        this exists so a benchmark can A/B a profile's tuning and restore it in a ``finally``.
+        Returns the entry that was there before.
+        """
+        key = self._resolve_key(name)
+        previous = self._specs.get(key)
+        if spec is None:
+            self._specs.pop(key, None)
+        else:
+            self._specs[key] = spec
+        return previous
 
     def names(self) -> list[str]:
         return sorted(spec.name for spec in self._specs.values())

@@ -11,8 +11,8 @@ from literesident.main import build_parser
 from literesident.models.registry import ModelRegistry, ModelSpec
 from literesident.telemetry import TelemetryService
 from scripts import launch_chat
+from scripts.benchmark import apply_tuning_overrides, resolve_cpu_threads
 from scripts.benchmark import main as benchmark_main
-from scripts.benchmark import resolve_cpu_threads
 from scripts.create_ollama_model import build_modelfile, main
 from tests.fakes import FakeResident
 
@@ -99,6 +99,59 @@ def resolve(args_threads, model_name, cpu_threads, settings):
     return registry, resolve_cpu_threads(
         argparse.Namespace(threads=args_threads), settings, registry
     )
+
+
+def tune(model_name, settings, overrides, **pins):
+    settings.resident_model.model_name = model_name
+    registry = ModelRegistry({model_name: ModelSpec(name=model_name, **pins)})
+    apply_tuning_overrides(
+        argparse.Namespace(
+            batch_size=overrides.get("batch_size"),
+            ubatch_size=overrides.get("ubatch_size"),
+            threads_batch=overrides.get("threads_batch"),
+            flash_attn=overrides.get("flash_attn"),
+        ),
+        settings,
+        registry,
+    )
+    return registry.get(model_name)
+
+
+def test_benchmark_tuning_overrides_pin_the_profile_for_one_run(settings):
+    spec = tune(
+        "test-model",
+        settings,
+        {"batch_size": 4096, "flash_attn": "off"},
+        batch_size=2048,
+        ubatch_size=512,
+    )
+    assert (spec.batch_size, spec.flash_attn) == (4096, "off")
+    # a knob the run does not name keeps whatever the profile pinned
+    assert spec.ubatch_size == 512
+
+
+def test_benchmark_without_tuning_flags_leaves_the_profile_pins_untouched(settings):
+    spec = tune("test-model", settings, {}, batch_size=2048, batch_threads=4)
+    assert (spec.batch_size, spec.batch_threads) == (2048, 4)
+
+
+@pytest.mark.parametrize("flag", ["--threads-batch", "--batch-size", "--ubatch-size"])
+def test_benchmark_rejects_a_non_positive_batch_setting(flag):
+    with pytest.raises(SystemExit) as exc:
+        benchmark_main([flag, "0"])
+    assert exc.value.code == 2
+
+
+def test_benchmark_rejects_a_physical_batch_larger_than_the_logical_one():
+    with pytest.raises(SystemExit) as exc:
+        benchmark_main(["--batch-size", "128", "--ubatch-size", "512"])
+    assert exc.value.code == 2
+
+
+def test_benchmark_rejects_a_flash_attn_mode_the_runtime_does_not_offer():
+    with pytest.raises(SystemExit) as exc:
+        benchmark_main(["--flash-attn", "sometimes"])
+    assert exc.value.code == 2
 
 
 def test_benchmark_prefers_the_profile_thread_pin_over_the_global_setting(settings):

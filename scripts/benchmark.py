@@ -29,6 +29,29 @@ def resolve_cpu_threads(
     return settings.hardware.cpu_threads
 
 
+def apply_tuning_overrides(
+    args: argparse.Namespace, settings: Settings, registry: ModelRegistry
+) -> None:
+    """Pin the spawn-time tuning for this run only, the way ``--threads`` pins threads.
+
+    A sweep needs to compare one profile against itself with a different flag, and these are
+    command-line arguments to the child process rather than request options, so the only place
+    to put them is the profile the resident layer is about to read. Nothing is written to
+    ``models.yaml``; a run that likes its numbers has to record them by hand.
+    """
+    profile = registry.get(settings.resident_model.model_name)
+    if profile is None:
+        return
+    for attribute, value in (
+        ("batch_size", args.batch_size),
+        ("ubatch_size", args.ubatch_size),
+        ("batch_threads", args.threads_batch),
+        ("flash_attn", args.flash_attn),
+    ):
+        if value is not None:
+            setattr(profile, attribute, value)
+
+
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     settings = load_settings()
     if args.model:
@@ -36,6 +59,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     configure_logging(settings, settings.project_paths.logs_dir)
     registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
     effective_threads = resolve_cpu_threads(args, settings, registry)
+    apply_tuning_overrides(args, settings, registry)
     resident = ResidentModel(settings, registry)
     runs: list[dict[str, Any]] = []
     first_run: dict[str, Any] | None = None
@@ -59,10 +83,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     peak_ram = [
         run["peak_backend_rss_gb"] for run in runs if run.get("peak_backend_rss_gb") is not None
     ]
+    profile = registry.get(settings.resident_model.model_name)
     return {
         "model": runs[0]["model"] if runs else None,
         "backend": runs[0]["backend"] if runs else None,
         "cpu_threads": effective_threads,
+        # What the child process was actually told, profile pins and overrides alike, so a
+        # recorded sweep line names the configuration it measured.
+        "tuning": {
+            "batch_size": profile.batch_size if profile else None,
+            "ubatch_size": profile.ubatch_size if profile else None,
+            "batch_threads": profile.batch_threads if profile else None,
+            "flash_attn": profile.flash_attn if profile else None,
+        },
         "context_tokens": settings.resident_model.context_tokens,
         "prompt": args.prompt,
         "max_tokens": args.max_tokens,
@@ -87,6 +120,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--model", help="override the configured resident model for this run")
     parser.add_argument("--threads", type=int, help="override the CPU thread count for this run")
+    parser.add_argument(
+        "--threads-batch",
+        type=int,
+        help="override the prompt-processing thread count for this run",
+    )
+    parser.add_argument(
+        "--batch-size", type=int, help="override the logical batch size for this run"
+    )
+    parser.add_argument(
+        "--ubatch-size", type=int, help="override the physical batch size for this run"
+    )
+    parser.add_argument(
+        "--flash-attn",
+        choices=("auto", "on", "off"),
+        help="override Flash Attention for this run",
+    )
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
@@ -96,6 +145,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--max-tokens and --repeats must be positive; --warmup cannot be negative")
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be at least 1")
+    for name in ("threads_batch", "batch_size", "ubatch_size"):
+        value = getattr(args, name)
+        if value is not None and value < 1:
+            parser.error(f"--{name.replace('_', '-')} must be at least 1")
+    if (
+        args.batch_size is not None
+        and args.ubatch_size is not None
+        and args.ubatch_size > args.batch_size
+    ):
+        # A profile pin can be overridden on its own, so the pair has to be re-checked here:
+        # llama.cpp refuses to start rather than running the sweep the operator asked for.
+        parser.error("--ubatch-size cannot exceed --batch-size")
     try:
         report = asyncio.run(run(args))
     except (ConfigError, RegistryError, BackendError, RamBudgetError) as exc:

@@ -3,6 +3,7 @@ import json
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from literesident.config import BackendEndpointSettings, OpenAiCompatEndpointSettings
 from literesident.models import GenerationRequest
@@ -36,6 +37,22 @@ def generation_request():
         num_thread=8,
         thinking=False,
     )
+
+
+def test_a_request_carries_no_native_tuning_until_a_profile_pins_it():
+    request = generation_request()
+    assert (request.batch_size, request.ubatch_size, request.batch_threads) == (None, None, None)
+    assert request.flash_attn is None
+
+
+def test_a_request_refuses_a_physical_batch_larger_than_its_logical_batch():
+    with pytest.raises(ValidationError, match="ubatch_size"):
+        GenerationRequest(model="test-model", prompt="Hello", batch_size=512, ubatch_size=1024)
+
+
+def test_a_request_rejects_a_flash_attn_mode_the_runtime_does_not_offer():
+    with pytest.raises(ValidationError, match="flash_attn"):
+        GenerationRequest(model="test-model", prompt="Hello", flash_attn="always")
 
 
 class ScriptedStream(httpx.AsyncByteStream):

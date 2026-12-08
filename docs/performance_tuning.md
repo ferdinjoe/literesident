@@ -62,13 +62,63 @@ Each run writes:
 
 | File | Contents |
 | --- | --- |
-| `runs.csv` | One row per measured run with throughput, timing, CPU, RAM, I/O, and shard counters |
-| `report.md` | Per-prompt means, overall summary, bottleneck evidence, hardware report, measurement notes |
+| `runs.csv` | One row per measured run with throughput, timing, CPU, RAM, I/O, cache label, and shard counters |
+| `report.md` | Per-prompt means, cache-state split, overall summary, bottleneck evidence, hardware report, measurement notes |
 | `report.json` | Machine-readable report |
 | `outputs.json` | Answer hashes and lengths for later quality comparison |
 
 Run the benchmark while the runtime is otherwise idle. Concurrent chat requests
 share the single native process and invalidate throughput comparisons.
+
+## Cache state and paired A/B
+
+Two measured numbers make every throughput claim on this host ambiguous: the
+artifact volume streams at **40.7 MiB/s** (41.1 MiB/s cache-bypassing) while the
+same bytes come back at **4,880.5 MiB/s** once the OS page cache holds them, and
+the NVMe volume reads **4,586.7 MiB/s** (docs/model_sharding.md). That 120× span
+is wider than any llama.cpp spawn flag measured here — threads, batch, affinity,
+poll, priority and flash-attn all sat inside the baseline band — so a warm run and
+a cold run are not comparable evidence even when every other argument matches. A
+single unmodified sweep recorded **74.49** and **153.05** prompt tokens/s at its
+two ends. The harness therefore labels the cache state instead of pretending to
+control it.
+
+`probe_cache` reads a few MiB from spread positions in the stream sidecars named by
+the runtime manifest and times it. `>= cold_threshold_mib_per_s` (default 450 MiB/s,
+which only has to sit between 40.7 and ~4,880) is `warm`, below is `cold`, and a
+probe that reads nothing is `unknown` rather than a guess. The probe is benchmark
+tooling only: the chat route never probes the cache, and `--no-cache-probe` turns it
+off entirely. Its cost is stated in the report — about 8 MiB per run becomes page
+cache.
+
+`run_benchmark` attaches the label to every run, splits `cache_split` by label, and
+never averages cold into warm. A mixed set is called out in the report.
+
+```powershell
+# Labelled baseline: each run carries cold/warm plus the probe rate that decided it.
+.\.venv\Scripts\python.exe scripts\benchmark_performance.py --repeats 3
+
+# Paired A/B: interleaved, alternating order, matched pairs only, config restored after.
+.\.venv\Scripts\python.exe scripts\benchmark_performance.py `
+  --paired t10:cpu_threads=10 --paired t16:cpu_threads=16 `
+  --rounds 3 --output data\logs\performance\paired_threads
+
+# Several profile fields at once, still one process-level override only.
+.\.venv\Scripts\python.exe scripts\benchmark_performance.py `
+  --paired base: --paired batch2048:batch_size=2048,ubatch_size=512
+```
+
+`plan_paired_runs` alternates the config order each round, so `needs_restart` reloads
+and any drift in the machine fall on both configs. `paired_difference` keys each pair
+on `(prompt, round, cache label)` and **drops** a pair whose two runs were labelled
+differently instead of averaging them; `consistent` reports whether one config was
+ahead in every surviving pair, which is the only ordering claim a handful of rounds
+supports. Paired mode writes `paired.csv`, `paired_differences.csv`, `paired.md` and
+`paired.json`.
+
+Overrides reach the in-memory `ModelRegistry` only. `config/models.yaml` is never
+written by a benchmark, so an interrupted A/B cannot leave a tuning change pinned in
+the shipped profile.
 
 ## What is measured, and what is not
 
@@ -84,7 +134,11 @@ Measured or reported by the runtime:
 - backend process-tree RSS and system available RAM;
 - backend process read/write bytes from OS I/O counters;
 - native shard hit rate from `hits / (hits + misses)`, plus maps, unmaps,
-  evictions, active stream shards, stream bytes, and the mmap window.
+  evictions, active stream shards, stream bytes, and the mmap window;
+- absolute backend working set, private working set, peak working set, load
+  latency and apparent load throughput, all from `/v1/shards/status`;
+- the per-run page-cache label and the probe rate, probe bytes, and free RAM that
+  produced it.
 
 Explicitly unavailable and left `null`:
 
@@ -288,4 +342,15 @@ The tests cover settings validation, seed propagation, prompt-timing parsing,
 every bottleneck branch, shard-counter deltas, aggregation, CSV/Markdown/JSON
 artifacts, the benchmark orchestrator, sampler accounting, the Windows clock
 fallback, chunk compression, transcript summarization, section budgets, and
-document segmentation.
+document segmentation. The cache probe is tested both ways: with an injected
+clock, so the cold and warm labels and the `unknown` refusal to guess are
+deterministic, and against real temporary sidecars, so the byte accounting, the
+manifest-relative path filter, and the rule that a label always follows the
+measured rate are all checked. Paired mode is tested for the alternating round
+plan, in-memory override validation and restore, and matched-pair accounting that
+drops a pair whose runs carried different cache labels.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests\test_performance.py tests\test_registry.py -q
+.\.venv\Scripts\python.exe -m ruff check src scripts tests
+```

@@ -63,6 +63,26 @@ backends:
     startup_timeout_seconds: 900
     shutdown_timeout_seconds: 15
     poll_interval_seconds: 0.2
+    # An opt-in sequential read of the stream sidecars after the native server is ready and
+    # before the first request is streamed, so decode finds its shards in the page cache.
+    # Off: the only warming measured on this host was pre-load prefetching, and it lost
+    # (docs/model_sharding.md - 546.97 s to read 21.79 GiB, first token ~615 s against 268 s).
+    # Turn it on only to measure it with scripts/run_benchmark.py --paired; the pass skips
+    # itself when the cache probe already reports warm or free RAM cannot hold the bytes.
+    warmup:
+      enabled: false
+      chunk_mib: 4
+      skip_when_warm: true
+      require_free_ram: true
+    # Window admission. The expert count is read from the GGUF core the server is about to
+    # load, and the stream total from the manifest, so nothing here is labelled by hand.
+    # With shard_window_mib at 11,264 every installed profile passes: the widest stream is
+    # gpt-oss at 10,934 MiB, and only gpt-oss (32 experts) and qwen4-35b-a3b-cpu (256) declare
+    # experts at all. Lower the window below a MoE stream and the load is refused instead of
+    # running at the measured 1.89 tok/s. Page pressure never blocks; it labels the status.
+    admission:
+      refuse_moe_under_window: true
+      report_page_pressure: true
 
 # Cloud providers are optional and local-first: nothing here is contacted until the
 # matching *_API_KEY variable exists in .env. These blocks only tune the vendor; edit an
@@ -160,6 +180,11 @@ performance:
     max_tokens: 128
     sample_interval_ms: 250
     seed: 42
+  cache_probe:                  # labels measured benchmark runs cold/warm; chat is unaffected
+    enabled: true
+    samples: 4                  # sidecars read per probe
+    chunk_mib: 2                # MiB read per sidecar, so ~8 MiB per probe
+    cold_threshold_mib_per_s: 450.0  # host evidence: 40.7 MiB/s cold vs ~4,880 MiB/s cached
   context:
     context_tokens: 4096
     output_reserve_tokens: 1024

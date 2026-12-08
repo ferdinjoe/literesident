@@ -11,7 +11,7 @@ from enum import StrEnum
 from time import perf_counter
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from literesident.config import BYTES_PER_GB
 
@@ -19,6 +19,11 @@ from literesident.config import BYTES_PER_GB
 class FinishReason(StrEnum):
     STOP = "stop"
     LENGTH = "length"
+
+
+#: How the native runtime may use Flash Attention. ``auto`` is llama.cpp's own choice, so a
+#: profile that does not name a mode keeps today's behaviour exactly.
+FlashAttnMode = Literal["auto", "on", "off"]
 
 
 def has_unclosed_code_fence(text: str) -> bool:
@@ -72,9 +77,25 @@ class GenerationRequest(BaseModel):
     context_tokens: int = Field(4096, ge=1)
     num_gpu: int = Field(0, ge=0)
     num_thread: int | None = Field(None, ge=1)
+    batch_size: int | None = Field(None, ge=1)
+    ubatch_size: int | None = Field(None, ge=1)
+    batch_threads: int | None = Field(None, ge=1)
+    flash_attn: FlashAttnMode | None = None
     keep_alive: str | None = None
     thinking: bool = False
     seed: int | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def ubatch_never_exceeds_batch(self) -> "GenerationRequest":
+        # llama.cpp rejects a physical batch larger than the logical one, so the request refuses
+        # it too rather than handing the child a command it will exit on.
+        if (
+            self.batch_size is not None
+            and self.ubatch_size is not None
+            and self.ubatch_size > self.batch_size
+        ):
+            raise ValueError(f"ubatch_size {self.ubatch_size} exceeds batch_size {self.batch_size}")
+        return self
 
     def messages(self) -> list[ChatMessage]:
         """The full prompt as an ordered chat transcript."""

@@ -12,8 +12,12 @@ from pydantic import ValidationError
 from literesident.config import BYTES_PER_GB
 from literesident.models.base import BackendError, BackendHTTPError, GenerationRequest
 from literesident.models.sharded_llama_cpp import (
+    DEFAULT_NATIVE_TUNING,
     RuntimeShardManifest,
     ShardedLlamaCppBackend,
+    load_throughput,
+    native_tuning_flags,
+    native_tuning_signature,
 )
 
 
@@ -403,6 +407,7 @@ def test_shard_status_reports_ready_native_statistics(settings, tmp_path, monkey
     backend._active_manifest = manifest
     backend._manifest_file = manifest_file
     backend._load_latency_s = 1.0
+    backend._native_tuning = (4096, 1024, 8, "on")
 
     async def ready_status():
         return native_status(manifest_file, manifest, window_bytes=backend._window_bytes)
@@ -413,7 +418,45 @@ def test_shard_status_reports_ready_native_statistics(settings, tmp_path, monkey
     assert status["loading"] is False
     assert status["runtime_attached"] is True
     assert status["stream_shards"] == 2
+    # the diagnostics page shows what the child was told, not what the config asks for
+    assert status["native_tuning"] == {
+        "batch_size": 4096,
+        "ubatch_size": 1024,
+        "batch_threads": 8,
+        "flash_attn": "on",
+    }
+    # 3 x 64 KiB of shards loaded in 1.0 s
+    assert status["load_throughput"] == {
+        "artifact_bytes": 192 * 1024,
+        "apparent_mib_per_s": 0.2,
+        "seconds_per_gib": 5461.33,
+    }
     assert "error" not in status
+
+
+def test_load_throughput_divides_the_whole_artifact_by_the_measured_load():
+    assert load_throughput(13 * 2**30, 2.0) == {
+        "artifact_bytes": 13 * 2**30,
+        "apparent_mib_per_s": 6656.0,
+        "seconds_per_gib": 0.15,
+    }
+
+
+def test_load_throughput_stays_null_until_a_load_has_been_measured():
+    for artifact_bytes, latency in ((0, 5.0), (2**30, None), (2**30, 0.0)):
+        assert load_throughput(artifact_bytes, latency) == {
+            "artifact_bytes": artifact_bytes,
+            "apparent_mib_per_s": None,
+        }
+
+
+def test_shard_status_reports_no_artifact_before_a_profile_is_active(settings, tmp_path):
+    backend, _, _ = write_artifacts(tmp_path, settings)
+
+    status = asyncio.run(backend.shard_status())
+
+    assert status["load_throughput"]["apparent_mib_per_s"] is None
+    assert status["load_throughput"]["artifact_bytes"] == 0
 
 
 def test_shard_status_surfaces_invalid_ready_native_statistics(settings, tmp_path, monkeypatch):
@@ -646,7 +689,9 @@ def test_restore_adopts_a_healthy_orphaned_server(settings, tmp_path, monkeypatc
     backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
     core = str((manifest_file.parent / manifest.core).resolve())
     process = FakeManagedProcess()
-    monkeypatch.setattr(backend, "_managed_processes", lambda: [(process, 8123, core, 4096)])
+    monkeypatch.setattr(
+        backend, "_managed_processes", lambda: [(process, 8123, core, 4096, DEFAULT_NATIVE_TUNING)]
+    )
     monkeypatch.setattr(backend, "_owner_alive", lambda process: False)
 
     async def probe(origin, *, read_timeout=None):
@@ -682,7 +727,10 @@ def test_restore_adopts_only_once_and_reaps_extra_servers(settings, tmp_path, mo
     monkeypatch.setattr(
         backend,
         "_managed_processes",
-        lambda: [(first, 8123, core, 4096), (second, 8124, core, 4096)],
+        lambda: [
+            (first, 8123, core, 4096, DEFAULT_NATIVE_TUNING),
+            (second, 8124, core, 4096, DEFAULT_NATIVE_TUNING),
+        ],
     )
     monkeypatch.setattr(backend, "_owner_alive", lambda process: False)
 
@@ -703,7 +751,9 @@ def test_restore_reaps_an_orphan_that_fails_native_validation(settings, tmp_path
     backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
     core = str((manifest_file.parent / manifest.core).resolve())
     process = FakeManagedProcess()
-    monkeypatch.setattr(backend, "_managed_processes", lambda: [(process, 8123, core, 4096)])
+    monkeypatch.setattr(
+        backend, "_managed_processes", lambda: [(process, 8123, core, 4096, DEFAULT_NATIVE_TUNING)]
+    )
     monkeypatch.setattr(backend, "_owner_alive", lambda process: False)
 
     async def probe(origin, *, read_timeout=None):
@@ -724,7 +774,9 @@ def test_restore_leaves_a_server_owned_by_a_live_process_alone(settings, tmp_pat
     backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
     core = str((manifest_file.parent / manifest.core).resolve())
     process = FakeManagedProcess()
-    monkeypatch.setattr(backend, "_managed_processes", lambda: [(process, 8123, core, 4096)])
+    monkeypatch.setattr(
+        backend, "_managed_processes", lambda: [(process, 8123, core, 4096, DEFAULT_NATIVE_TUNING)]
+    )
     monkeypatch.setattr(backend, "_owner_alive", lambda process: True)
 
     async def unexpected(origin, *, read_timeout=None):
@@ -815,4 +867,148 @@ def test_close_terminates_an_adopted_server(settings, tmp_path):
     asyncio.run(backend.close())
 
     assert process.terminated
+
+
+def test_native_tuning_flags_only_emit_what_a_profile_pins():
+    assert native_tuning_flags(request()) == []
+
+    tuned = request().model_copy(
+        update={
+            "batch_size": 2048,
+            "ubatch_size": 1024,
+            "batch_threads": 4,
+            "flash_attn": "on",
+        }
+    )
+    assert native_tuning_flags(tuned) == [
+        "--batch-size",
+        "2048",
+        "--ubatch-size",
+        "1024",
+        "--threads-batch",
+        "4",
+        "--flash-attn",
+        "on",
+    ]
+
+
+def test_native_tuning_signature_reads_a_live_command_line():
+    assert native_tuning_signature(["--no-warmup", "--parallel", "1"]) == DEFAULT_NATIVE_TUNING
+    assert native_tuning_signature(["--batch-size", "2048", "--flash-attn", "auto"]) == (
+        2048,
+        None,
+        None,
+        "auto",
+    )
+    # an unreadable spawn argument means "this server is on a default we cannot name", which
+    # compares equal to the profile asking for nothing rather than forcing a reload of a 10 GB model
+    assert native_tuning_signature(["--batch-size"]) == DEFAULT_NATIVE_TUNING
+    assert native_tuning_signature(["--threads-batch", "abc"]) == DEFAULT_NATIVE_TUNING
+
+
+def test_spawn_passes_pinned_tuning_and_close_clears_it(settings, tmp_path, monkeypatch):
+    backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
+    process = FakeProcess()
+    captured: dict[str, Any] = {}
+
+    async def spawn(*command, **kwargs):
+        captured["command"] = command
+        return process
+
+    async def ready(*args):
+        return _orphan_status(backend, manifest_file, manifest)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(backend, "_free_loopback_port", lambda: 8123)
+    monkeypatch.setattr(backend, "_wait_until_ready", ready)
+    monkeypatch.setattr(backend, "_enforce_process_memory", lambda status: None)
+
+    tuned = request().model_copy(
+        update={
+            "num_thread": 10,
+            "batch_size": 4096,
+            "ubatch_size": 1024,
+            "batch_threads": 4,
+            "flash_attn": "on",
+        }
+    )
+    asyncio.run(backend.preload(tuned))
+
+    command = captured["command"]
+    assert command[command.index("--threads") + 1] == "10"
+    assert command[command.index("--batch-size") + 1] == "4096"
+    assert command[command.index("--ubatch-size") + 1] == "1024"
+    assert command[command.index("--threads-batch") + 1] == "4"
+    assert command[command.index("--flash-attn") + 1] == "on"
+    assert backend._native_tuning == (4096, 1024, 4, "on")
+
+    asyncio.run(backend.close())
+
+    assert backend._native_tuning is None
+    assert backend._native_ctx_tokens is None
+
+
+def test_preload_reuses_a_server_adopted_with_the_same_tuning(settings, tmp_path, monkeypatch):
+    backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
+    process = FakeManagedProcess()
+    backend._adopted = process
+    backend._adopted_create_time = process.create_time()
+    backend._native_ctx_tokens = 4096
+    backend._native_tuning = (2048, 512, 4, "auto")
+    backend._active_manifest = manifest
+    backend._manifest_file = manifest_file
+    backend._origin = "http://127.0.0.1:8123"
+    backend._load_latency_s = 0.0
+
+    async def spawn(*command, **kwargs):
+        raise AssertionError("a server started with the profile's tuning must not be respawned")
+
+    async def status():
+        return _orphan_status(backend, manifest_file, manifest)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(backend, "_native_status", status)
+
+    reused = request().model_copy(
+        update={"batch_size": 2048, "ubatch_size": 512, "batch_threads": 4, "flash_attn": "auto"}
+    )
+    asyncio.run(backend.preload(reused))
+
+    assert not process.terminated
+
+
+def test_preload_respawns_a_server_adopted_with_different_tuning(settings, tmp_path, monkeypatch):
+    backend, manifest_file, manifest = write_artifacts(tmp_path, settings)
+    process = FakeManagedProcess()
+    backend._adopted = process
+    backend._adopted_create_time = process.create_time()
+    backend._native_ctx_tokens = 4096
+    backend._native_tuning = (2048, 512, None, None)
+    backend._active_manifest = manifest
+    backend._manifest_file = manifest_file
+    backend._origin = "http://127.0.0.1:8123"
+    backend._load_latency_s = 0.0
+    spawned = FakeProcess()
+
+    async def spawn(*command, **kwargs):
+        return spawned
+
+    async def ready(*args):
+        return _orphan_status(backend, manifest_file, manifest)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(backend, "_free_loopback_port", lambda: 8125)
+    monkeypatch.setattr(backend, "_wait_until_ready", ready)
+    monkeypatch.setattr(backend, "_enforce_process_memory", lambda status: None)
+
+    async def run():
+        # the same profile, but the operator has since dropped the batch pins
+        await backend.preload(request())
+        await backend.close()
+
+    asyncio.run(run())
+
+    assert process.terminated
+    assert spawned.terminated
+    assert backend._native_tuning is None
     assert not backend._is_process_alive()

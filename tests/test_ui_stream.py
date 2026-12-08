@@ -118,7 +118,15 @@ const trimmedFinal = `data: ${JSON.stringify({
 const nativeShardScenarios = {
   native_shard_loading: {
     shards: { loading: true, runtime_attached: false, active_model: 'test-model' },
-    expected: { loading: true, active: false, fault: false },
+    expected: {
+      loading: true,
+      warming: false,
+      warmupLabel: '',
+      admissionState: '',
+      admissionLabel: '',
+      active: false,
+      fault: false,
+    },
   },
   native_shard_active: {
     shards: {
@@ -129,11 +137,72 @@ const nativeShardScenarios = {
       failures: 0,
       active_model: 'test-model',
     },
-    expected: { loading: false, active: true, fault: false },
+    expected: {
+      loading: false,
+      warming: false,
+      warmupLabel: '',
+      admissionState: '',
+      admissionLabel: '',
+      active: true,
+      fault: false,
+    },
+  },
+  native_shard_warming: {
+    shards: {
+      loading: false,
+      warming: true,
+      warmup_label: 'warming 1/2 shards 25%',
+      runtime_attached: true,
+      capability: 'windows-native-layer-stream-v1',
+      stream_shards: 2,
+      failures: 0,
+      active_model: 'test-model',
+    },
+    // A pass in flight is neither a fault nor a finished load: the row must read "Warming…".
+    expected: {
+      loading: false,
+      warming: true,
+      warmupLabel: 'warming 1/2 shards 25%',
+      admissionState: '',
+      admissionLabel: '',
+      active: true,
+      fault: false,
+    },
+  },
+  native_shard_degraded: {
+    shards: {
+      loading: false,
+      runtime_attached: true,
+      capability: 'windows-native-layer-stream-v1',
+      stream_shards: 2,
+      failures: 0,
+      active_model: 'test-model',
+      admission_state: 'degraded',
+      admission_label: 'stream 7,541 MiB + reserve 2,048 MiB above 6,922 MiB free',
+    },
+    // A degraded verdict is a warning that carries its numbers, never a fault: the runtime is
+    // attached and streaming, the page cache simply cannot hold the stream plus the reserve.
+    expected: {
+      loading: false,
+      warming: false,
+      warmupLabel: '',
+      admissionState: 'degraded',
+      admissionLabel: 'stream 7,541 MiB + reserve 2,048 MiB above 6,922 MiB free',
+      active: true,
+      fault: false,
+    },
   },
   native_shard_fault: {
     shards: { loading: false, runtime_attached: false, error: 'backend returned HTTP 503' },
-    expected: { loading: false, active: false, fault: true },
+    expected: {
+      loading: false,
+      warming: false,
+      warmupLabel: '',
+      admissionState: '',
+      admissionLabel: '',
+      active: false,
+      fault: true,
+    },
   },
 };
 
@@ -572,6 +641,8 @@ main().catch(error => {
         "wrong_content_type",
         "native_shard_loading",
         "native_shard_active",
+        "native_shard_warming",
+        "native_shard_degraded",
         "native_shard_fault",
         "attachment_evidence_continuation",
         "knowledge_base_evidence",

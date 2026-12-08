@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from literesident.config import PerformanceContextSettings, Settings
+from literesident.config import BYTES_PER_GB, PerformanceContextSettings, Settings
 from literesident.memory.rolling_memory import (
     ConservativeTokenCounter,
     RetrievedChunk,
@@ -22,22 +22,33 @@ from literesident.models.base import (
 from literesident.models.ollama import _chat_payload as ollama_payload
 from literesident.models.openai_compat import _chat_payload as openai_payload
 from literesident.models.openai_compat import _SseStreamParser
+from literesident.models.registry import ModelRegistry, ModelSpec
 from literesident.performance import (
     BenchmarkPrompt,
     BenchmarkRun,
     BottleneckKind,
+    CacheProbeResult,
+    CacheState,
     ContextOptimizer,
     ContextPolicy,
+    PairedConfig,
     ResourceSampler,
     SamplerSummary,
     ShardSnapshot,
     aggregate_runs,
     assess_bottleneck,
+    classify_cache_state,
     compress_chunk,
     compress_chunks,
+    override_spec,
+    paired_difference,
     plan_document,
+    plan_paired_runs,
+    probe_cache,
     run_benchmark,
+    run_paired_benchmark,
     segment_document,
+    stream_shard_paths,
 )
 from literesident.performance import sampler as sampler_module
 from literesident.performance.benchmark import BenchmarkReport, BottleneckInputs
@@ -713,3 +724,472 @@ def test_plan_document_builds_one_bounded_request_per_segment(settings):
         assert context.prompt_tokens <= policy.prompt_budget_tokens
         assert context.fits()
     assert plan.total_tokens == sum(segment.token_count for segment in plan.segments)
+
+
+def test_cache_probe_defaults(settings):
+    probe = settings.performance.cache_probe
+    assert probe.enabled is True
+    assert probe.samples == 4
+    assert probe.chunk_mib == 2
+    assert probe.cold_threshold_mib_per_s == pytest.approx(450.0)
+
+
+def _clock(values):
+    iterator = iter(values)
+    return lambda: next(iterator)
+
+
+def _manifest(tmp_path, *, files=3, size_mib=2):
+    """Write a manifest plus its sidecars; the core shard stays non-streamable."""
+    total = files + 1
+    core = f"model.gguf-00001-of-{total:05d}.gguf"
+    entries = [{"path": core, "size_bytes": 5, "sha256": "a" * 64, "streamable": False}]
+    (tmp_path / core).write_bytes(b"core!")
+    for index in range(files):
+        name = f"model.gguf-{index + 2:05d}-of-{total:05d}.gguf"
+        (tmp_path / name).write_bytes(b"\0" * (size_mib * BYTES_PER_GB // 1024))
+        entries.append({"path": name, "size_bytes": 1, "sha256": "b" * 64, "streamable": True})
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"schema_version": 1, "model": "m", "files": entries}))
+    return manifest
+
+
+def test_classify_cache_state_matches_the_measured_gap():
+    # This host measures 40.7 MiB/s cold against ~4,880 MiB/s cached, so the threshold only
+    # has to sit between them; both extremes must classify, and no reading must be invented.
+    assert classify_cache_state(40.7) is CacheState.COLD
+    assert classify_cache_state(4880.5) is CacheState.WARM
+    assert classify_cache_state(450.0) is CacheState.WARM
+    assert classify_cache_state(None) is CacheState.UNKNOWN
+    assert classify_cache_state(0.0) is CacheState.UNKNOWN
+    assert classify_cache_state(60.0, 100.0) is CacheState.COLD
+    assert classify_cache_state(120.0, 100.0) is CacheState.WARM
+
+
+def test_stream_shard_paths_skips_the_core_and_unreadable_entries(tmp_path):
+    manifest = _manifest(tmp_path)
+    paths = stream_shard_paths(manifest)
+    assert [path.name for path in paths] == [
+        "model.gguf-00002-of-00004.gguf",
+        "model.gguf-00003-of-00004.gguf",
+        "model.gguf-00004-of-00004.gguf",
+    ]
+    raw = json.loads(manifest.read_text())
+    add = raw["files"].append
+    add({"path": "../escape.gguf", "size_bytes": 1, "sha256": "c" * 64, "streamable": True})
+    add({"path": "missing.gguf", "size_bytes": 1, "sha256": "d" * 64, "streamable": True})
+    add({"path": "stray.gguf", "size_bytes": 1, "sha256": "e" * 64})
+    manifest.write_text(json.dumps(raw))
+    assert [path.name for path in stream_shard_paths(manifest)] == [
+        "model.gguf-00002-of-00004.gguf",
+        "model.gguf-00003-of-00004.gguf",
+        "model.gguf-00004-of-00004.gguf",
+    ]
+    assert stream_shard_paths(tmp_path / "absent.json") == []
+
+
+def test_probe_cache_labels_a_cold_read(tmp_path):
+    manifest = _manifest(tmp_path, files=4, size_mib=4)
+    # Two 4 MiB sidecar reads in 0.2 s is 40 MiB/s: the cold rate measured off the
+    # artifact volume. Only the clock is injected, so these are real file reads.
+    result = probe_cache(
+        manifest,
+        samples=2,
+        chunk_mib=4,
+        clock=_clock([0.0, 0.2]),
+        free_ram=lambda: 11.4,
+    )
+    assert result.state is CacheState.COLD
+    assert result.mib_per_s == pytest.approx(40.0)
+    assert result.bytes_read == 8 * 1024 * 1024
+    assert result.files_sampled == 2
+    assert result.files_available == 4
+    assert result.free_ram_gb == pytest.approx(11.4)
+    assert any("now in the page cache" in note for note in result.notes)
+
+
+def test_probe_cache_labels_a_warm_read(tmp_path):
+    manifest = _manifest(tmp_path, files=2, size_mib=2)
+    # 4 MiB in 0.8 ms is 5,000 MiB/s: the cached rate measured on this host.
+    result = probe_cache(
+        manifest,
+        samples=2,
+        chunk_mib=2,
+        clock=_clock([0.0, 0.0008]),
+        free_ram=lambda: 12.0,
+    )
+    assert result.state is CacheState.WARM
+    assert result.mib_per_s == pytest.approx(5000.0)
+    assert result.probe_bytes_mib == pytest.approx(4.0)
+    assert any("from RAM" in note for note in result.notes)
+
+
+def test_probe_cache_labels_read_only_with_a_measured_rate(tmp_path):
+    manifest = _manifest(tmp_path, files=3, size_mib=2)
+    # Nothing about the timing is faked here: whatever this host really delivered is what
+    # the label must follow, and an untimed read may not claim a state.
+    result = probe_cache(manifest, samples=3, chunk_mib=2, free_ram=lambda: 12.0)
+    assert result.bytes_read == 6 * 1024 * 1024
+    assert result.files_sampled == 3
+    assert result.files_available == 3
+    assert result.state is classify_cache_state(result.mib_per_s)
+    assert result.state is not CacheState.UNKNOWN
+    assert result.probe_bytes_mib == pytest.approx(6.0)
+
+
+def test_probe_cache_reports_unknown_instead_of_guessing(tmp_path):
+    missing = probe_cache(None, free_ram=lambda: None)
+    assert missing.state is CacheState.UNKNOWN
+    assert missing.mib_per_s is None
+    assert missing.files_available == 0
+    corrupt = tmp_path / "manifest.json"
+    corrupt.write_text("{not json", encoding="utf-8")
+    result = probe_cache(corrupt, free_ram=lambda: 1.0)
+    assert result.state is CacheState.UNKNOWN
+    assert any("no readable streamable sidecars" in note for note in result.notes)
+
+
+def test_probe_spread_reaches_into_the_shard_run():
+    # 65 shards sampled 4 deep must touch the early, middle and late parts of the run.
+    assert stream_shard_paths.__name__ == "stream_shard_paths"
+    from literesident.performance.cache_probe import spread_indexes
+
+    assert spread_indexes(65, 4) == (0, 16, 32, 48)
+    assert spread_indexes(3, 8) == (0, 1, 2)
+    assert spread_indexes(0, 4) == ()
+
+
+def _probe(state, mib_per_s, free_ram_gb=11.0):
+    return CacheProbeResult(
+        state=state,
+        mib_per_s=mib_per_s,
+        seconds=0.2,
+        bytes_read=8 * 1024 * 1024,
+        chunk_bytes=2 * 1024 * 1024,
+        files_sampled=4,
+        files_available=65,
+        free_ram_gb=free_ram_gb,
+    )
+
+
+def test_run_benchmark_never_averages_across_cache_states(settings, tmp_path):
+    sequence = [
+        (_probe(CacheState.COLD, 40.0), 1.0),
+        (_probe(CacheState.COLD, 41.0), 1.0),
+        (_probe(CacheState.WARM, 4800.0), 5.0),
+        (_probe(CacheState.WARM, 4880.0), 5.0),
+    ]
+    index = {"n": 0}
+
+    def factory():
+        item = sequence[min(index["n"], len(sequence) - 1)]
+        index["n"] += 1
+        return item[0]
+
+    class StatefulResident(FakeResident):
+        async def generate(self, prompt, *, max_tokens=None, temperature=None, seed=None):
+            self.calls.append((prompt, max_tokens, temperature, seed))
+            decode = sequence[min(len(self.calls) - 1, len(sequence) - 1)][1]
+            return GenerationResult(
+                text=f"answer to {prompt}",
+                finish_reason=FinishReason.STOP,
+                stats=_stats(backend_tokens_per_second=decode, tokens_per_second=decode),
+            )
+
+    report = run(
+        run_benchmark(
+            settings,
+            StatefulResident(),
+            prompts=(BenchmarkPrompt(name="one", prompt="First prompt"),),
+            repeats=4,
+            warmup=0,
+            max_tokens=32,
+            seed=42,
+            temperature=0.0,
+            sampler_factory=FakeSampler,
+            output_dir=tmp_path,
+            probe_factory=factory,
+        )
+    )
+    assert [run.cache_state for run in report.runs] == ["cold", "cold", "warm", "warm"]
+    assert sorted(report.cache_split) == ["cold", "warm"]
+    assert report.cache_split["cold"].decode_tokens_per_second_mean == pytest.approx(1.0)
+    assert report.cache_split["warm"].decode_tokens_per_second_mean == pytest.approx(5.0)
+    assert report.overall.decode_tokens_per_second_mean == pytest.approx(3.0)
+    assert report.overall.cache_states == ("cold", "warm")
+    assert report.overall.probe_mib_per_s_mean == pytest.approx(2440.25)
+    assert report.cache_probe.state is CacheState.COLD
+    assert report.runs[0].free_ram_gib == pytest.approx(11.0)
+    assert report.runs[0].cache_probe_mib_per_s == pytest.approx(40.0)
+    assert any("Mixed cache states" in note or "span cold, warm" in note for note in report.notes)
+    with (tmp_path / "runs.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["cache_state"] for row in rows] == ["cold", "cold", "warm", "warm"]
+    assert rows[0]["cache_probe_mib_per_s"] == "40.0"
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "Mixed cache states" in markdown
+    assert "## Overall (mixed cache states)" in markdown
+    assert "Cache states covered: cold, warm (mixed: not one comparable figure)" in markdown
+    assert "### cold runs" in markdown and "### warm runs" in markdown
+    payload = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert payload["cache_split"]["cold"]["runs"] == 2
+    assert payload["runs"][0]["cache_state"] == "cold"
+
+
+def test_run_benchmark_without_a_probe_stays_unlabelled(settings, tmp_path):
+    settings.performance.cache_probe.enabled = False
+    report = run(
+        run_benchmark(
+            settings,
+            FakeResident(),
+            prompts=(BenchmarkPrompt(name="one", prompt="First prompt"),),
+            repeats=2,
+            warmup=0,
+            max_tokens=32,
+            seed=42,
+            temperature=0.0,
+            sampler_factory=FakeSampler,
+            output_dir=tmp_path,
+        )
+    )
+    assert all(run.cache_state is None for run in report.runs)
+    assert report.cache_split == {}
+    assert any("No cache-state probe ran" in note for note in report.notes)
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "No measured run carries a cache label" in markdown
+
+
+def test_paired_plan_alternates_the_config_order():
+    configs = (PairedConfig(label="t10"), PairedConfig(label="t16"))
+    prompts = (
+        BenchmarkPrompt(name="one", prompt="First"),
+        BenchmarkPrompt(name="two", prompt="Second"),
+    )
+    plan = plan_paired_runs(configs, prompts, rounds=2, warmup=1)
+    assert len(plan) == 12
+    assert [slot.label for slot in plan if slot.round_index == 0] == [
+        "t10",
+        "t10",
+        "t16",
+        "t16",
+    ]
+    assert [slot.label for slot in plan if slot.round_index == 1] == [
+        "t16",
+        "t16",
+        "t10",
+        "t10",
+    ]
+    assert all(slot.warmup for slot in plan if slot.round_index == 0)
+    assert not any(slot.warmup for slot in plan if slot.round_index)
+    with pytest.raises(ValueError):
+        plan_paired_runs((PairedConfig(label="only"),), prompts, rounds=1, warmup=0)
+
+
+def test_override_spec_validates_and_leaves_the_original_alone():
+    spec = ModelSpec(name="m", backend="llama_cpp_sharded", cpu_threads=16)
+    updated = override_spec(spec, {"cpu_threads": 10})
+    assert updated.cpu_threads == 10
+    assert updated.name == "m"
+    assert spec.cpu_threads == 16
+    with pytest.raises(ValidationError):
+        override_spec(spec, {"cpu_threads": 0})
+    with pytest.raises(ValidationError):
+        override_spec(spec, {"not_a_profile_field": 1})
+
+
+def _paired_run(label, state, *, decode, ttft=20.0, working_set_gib=None):
+    shard = None
+    if working_set_gib is not None:
+        shard = ShardSnapshot(
+            runtime_attached=True,
+            stream_bytes=8 * BYTES_PER_GB,
+            window_bytes=11 * BYTES_PER_GB,
+            peak_working_set_bytes=int(working_set_gib * BYTES_PER_GB),
+        )
+    return BenchmarkRun(
+        prompt_name="one",
+        repeat=0,
+        text_sha256="a" * 64,
+        text_chars=10,
+        finish_reason=FinishReason.STOP,
+        stats=_stats(
+            backend_tokens_per_second=decode,
+            tokens_per_second=decode,
+            time_to_first_token_s=ttft,
+        ),
+        sampler=_summary(),
+        shard=shard,
+        decode_tokens_per_second=decode,
+        cache_state=state,
+        config_label=label,
+    )
+
+
+def test_paired_difference_orders_by_matched_pairs():
+    runs = [
+        _paired_run("t10", "warm", decode=5.0),
+        _paired_run("t16", "warm", decode=4.0),
+        # a cold t16 run has no cold counterpart, so it must be dropped rather than averaged
+        _paired_run("t16", "cold", decode=1.0),
+    ]
+    item = paired_difference(
+        runs,
+        labels=["t10", "t16"],
+        metric="decode_tokens_per_second",
+        extract=lambda run: run.decode_tokens_per_second,
+        higher_is_better=True,
+    )
+    assert item.pairs == 1
+    assert item.deltas == pytest.approx((1.0,))
+    assert item.consistent is True
+    assert item.better == "t10"
+    assert item.skipped == 1
+    assert item.reference_wins == 1 and item.comparison_wins == 0
+
+
+def test_paired_difference_flips_for_lower_is_better_metrics():
+    runs = [
+        _paired_run("a", "warm", decode=2.0, ttft=40.0),
+        _paired_run("b", "warm", decode=2.0, ttft=10.0),
+    ]
+    item = paired_difference(
+        runs,
+        labels=["a", "b"],
+        metric="time_to_first_token_s",
+        extract=lambda run: run.stats.time_to_first_token_s,
+        higher_is_better=False,
+    )
+    assert item.mean_delta == pytest.approx(30.0)
+    assert item.better == "b"
+    # The delta is still physically positive, but the win tally follows the metric's direction,
+    # so a "wins" column can never point at the config the report calls worse.
+    assert item.reference_wins == 0 and item.comparison_wins == 1
+    assert item.consistent is True
+    assert "b ahead" in item.direction()
+    assert item.ties == 0
+
+
+def test_paired_difference_calls_an_all_tie_no_evidence():
+    runs = [
+        _paired_run("a", "warm", decode=2.0),
+        _paired_run("b", "warm", decode=2.0),
+    ]
+    item = paired_difference(
+        runs,
+        labels=["a", "b"],
+        metric="decode_tokens_per_second",
+        extract=lambda run: run.decode_tokens_per_second,
+        higher_is_better=True,
+    )
+    assert item.pairs == 1
+    assert item.ties == 1
+    assert item.consistent is False
+    assert item.better is None
+    assert "tied" in item.direction()
+
+
+def test_run_paired_benchmark_applies_and_restores_the_profile(settings, tmp_path):
+    registry = ModelRegistry(
+        {"m": ModelSpec(name="m", backend="llama_cpp_sharded", cpu_threads=16)}
+    )
+    seen = []
+
+    class PairedResident:
+        closed = False
+
+        async def shard_status(self):
+            return {
+                "runtime_attached": True,
+                "stream_shards": 65,
+                "stream_bytes": 8 * BYTES_PER_GB,
+                "window_bytes": 11 * BYTES_PER_GB,
+                "hits": 100,
+                "misses": 0,
+                "process_peak_working_set_bytes": int(10.2 * BYTES_PER_GB),
+                "load_latency_s": 2.1,
+                "load_throughput": {
+                    "artifact_bytes": 8 * BYTES_PER_GB,
+                    "apparent_mib_per_s": 3900.0,
+                },
+            }
+
+        async def generate(self, prompt, *, max_tokens=None, temperature=None, seed=None):
+            threads = registry.get("m").cpu_threads
+            seen.append(threads)
+            decode = 5.0 if threads == 10 else 1.0
+            return GenerationResult(
+                text="answer",
+                finish_reason=FinishReason.STOP,
+                stats=_stats(backend_tokens_per_second=decode, tokens_per_second=decode),
+            )
+
+        async def close(self):
+            self.closed = True
+
+    resident = PairedResident()
+    report = run(
+        run_paired_benchmark(
+            settings,
+            resident,
+            registry,
+            model_name="m",
+            configs=(
+                PairedConfig(label="t10", overrides={"cpu_threads": 10}),
+                PairedConfig(label="t16", overrides={"cpu_threads": 16}),
+            ),
+            prompts=(BenchmarkPrompt(name="one", prompt="First"),),
+            rounds=2,
+            warmup=1,
+            max_tokens=32,
+            seed=42,
+            temperature=0.0,
+            sampler_factory=FakeSampler,
+            probe_factory=lambda: _probe(CacheState.WARM, 4800.0),
+            output_dir=tmp_path,
+        )
+    )
+    assert seen == [10, 16, 16, 10, 10, 16]
+    assert registry.get("m").cpu_threads == 16
+    assert resident.closed is True
+    assert len(report.runs) == 4
+    assert [run.config_label for run in report.runs] == ["t16", "t10", "t10", "t16"]
+    assert report.per_config["t10"].decode_tokens_per_second_mean == pytest.approx(5.0)
+    assert report.per_config["t16"].decode_tokens_per_second_mean == pytest.approx(1.0)
+    decode = next(item for item in report.differences if item.metric == "decode_tokens_per_second")
+    assert decode.pairs == 2
+    assert decode.consistent is True
+    assert decode.better == "t10"
+    assert decode.mean_delta == pytest.approx(4.0)
+    assert report.runs[0].shard.peak_working_set_bytes == int(10.2 * BYTES_PER_GB)
+    assert report.runs[0].shard.load_mib_per_s == pytest.approx(3900.0)
+    for name in ("paired.csv", "paired.md", "paired.json", "paired_differences.csv"):
+        assert (tmp_path / name).is_file()
+    with (tmp_path / "paired.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["config_label"] for row in rows] == ["t16", "t10", "t10", "t16"]
+    assert rows[0]["peak_working_set_gib"] == "10.2"
+    markdown = (tmp_path / "paired.md").read_text(encoding="utf-8")
+    assert "Matched-pair differences" in markdown
+    assert "t10 (cpu_threads=10)" in markdown
+    assert "config/models.yaml is" in markdown
+    assert "Better in pairs (t10/t16)" in markdown
+    assert "- decode_tokens_per_second: t10 ahead." in markdown
+
+
+def test_run_paired_benchmark_refuses_an_unregistered_profile(settings):
+    registry = ModelRegistry.empty()
+    with pytest.raises(ValueError, match="not present in the model registry"):
+        run(
+            run_paired_benchmark(
+                settings,
+                FakeResident(),
+                registry,
+                model_name="missing",
+                configs=(PairedConfig(label="a"), PairedConfig(label="b")),
+                prompts=(BenchmarkPrompt(name="one", prompt="First"),),
+                rounds=1,
+                max_tokens=8,
+                seed=1,
+                temperature=0.0,
+            )
+        )

@@ -15,6 +15,14 @@ from literesident.performance.bottleneck import (
     BottleneckKind,
     assess_bottleneck,
 )
+from literesident.performance.cache_probe import (
+    COLD_THRESHOLD_MIB_PER_S,
+    CacheProbeResult,
+    CacheState,
+    classify_cache_state,
+    probe_cache,
+    stream_shard_paths,
+)
 from literesident.performance.clock import ProcessorPerformanceCounter
 from literesident.performance.context_optimizer import (
     ContextOptimization,
@@ -36,9 +44,21 @@ from literesident.performance.hardware import (
     MemoryModuleInfo,
     StorageDeviceInfo,
 )
+from literesident.performance.paired import (
+    PairedConfig,
+    PairedDifference,
+    PairedReport,
+    PairedSlot,
+    override_spec,
+    paired_difference,
+    plan_paired_runs,
+    run_paired_benchmark,
+    summarize_paired,
+)
 from literesident.performance.sampler import ResourceSampler, SamplerSummary
 
 __all__ = [
+    "COLD_THRESHOLD_MIB_PER_S",
     "AccelerationCapability",
     "AggregateMetrics",
     "BenchmarkPrompt",
@@ -47,6 +67,8 @@ __all__ = [
     "BottleneckAssessment",
     "BottleneckInputs",
     "BottleneckKind",
+    "CacheProbeResult",
+    "CacheState",
     "ContextOptimization",
     "ContextOptimizer",
     "ContextPolicy",
@@ -57,6 +79,10 @@ __all__ = [
     "HardwareProfiler",
     "HardwareReport",
     "MemoryModuleInfo",
+    "PairedConfig",
+    "PairedDifference",
+    "PairedReport",
+    "PairedSlot",
     "ProcessorPerformanceCounter",
     "ResourceSampler",
     "SamplerSummary",
@@ -64,9 +90,17 @@ __all__ = [
     "StorageDeviceInfo",
     "aggregate_runs",
     "assess_bottleneck",
+    "classify_cache_state",
     "compress_chunk",
     "compress_chunks",
+    "override_spec",
+    "paired_difference",
     "plan_document",
+    "plan_paired_runs",
+    "probe_cache",
     "run_benchmark",
+    "run_paired_benchmark",
     "segment_document",
+    "stream_shard_paths",
+    "summarize_paired",
 ]

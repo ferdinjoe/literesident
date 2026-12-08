@@ -157,6 +157,75 @@ def test_registry_rejects_a_non_positive_cpu_threads_override(tmp_path: Path):
         ModelRegistry.load(payload)
 
 
+def write_profile(tmp_path: Path, body: str) -> ModelRegistry:
+    payload = tmp_path / "models.yaml"
+    payload.write_text(f"models:\n  tiny:\n{body}", encoding="utf-8")
+    return ModelRegistry.load(payload)
+
+
+def test_registry_accepts_the_native_cpu_tuning_knobs(tmp_path: Path):
+    registry = write_profile(
+        tmp_path,
+        "    backend: llama_cpp_sharded\n"
+        "    batch_size: 4096\n"
+        "    ubatch_size: 1024\n"
+        "    batch_threads: 4\n"
+        "    flash_attn: 'on'\n",
+    )
+    spec = registry.get("tiny")
+    assert (spec.batch_size, spec.ubatch_size, spec.batch_threads, spec.flash_attn) == (
+        4096,
+        1024,
+        4,
+        "on",
+    )
+
+
+def test_a_profile_that_names_no_tuning_keeps_llama_cpp_defaults(tmp_path: Path):
+    spec = write_profile(tmp_path, "    backend: llama_cpp_sharded\n").get("tiny")
+    assert (spec.batch_size, spec.ubatch_size, spec.batch_threads, spec.flash_attn) == (
+        None,
+        None,
+        None,
+        None,
+    )
+
+
+def test_registry_rejects_an_ubatch_larger_than_its_logical_batch(tmp_path: Path):
+    with pytest.raises(RegistryError, match="exceeds batch_size"):
+        write_profile(tmp_path, "    batch_size: 512\n    ubatch_size: 1024\n")
+
+
+@pytest.mark.parametrize("mode", ["always", "Auto"])
+def test_registry_rejects_an_unknown_flash_attn_mode(tmp_path: Path, mode: str):
+    with pytest.raises(RegistryError):
+        write_profile(tmp_path, f"    flash_attn: {mode}\n")
+
+
+@pytest.mark.parametrize("field", ["batch_size", "ubatch_size", "batch_threads"])
+def test_registry_rejects_a_non_positive_batch_setting(tmp_path: Path, field: str):
+    with pytest.raises(RegistryError):
+        write_profile(tmp_path, f"    {field}: 0\n")
+
+
+def test_an_unquoted_flash_attn_mode_is_rejected_because_yaml_reads_on_as_a_boolean(tmp_path: Path):
+    # ``flash_attn: on`` becomes Python True, so the shipped profiles quote the mode.
+    with pytest.raises(RegistryError, match="flash_attn"):
+        write_profile(tmp_path, "    flash_attn: on\n")
+
+
+def test_shipped_profiles_only_name_tuning_the_native_runtime_accepts():
+    registry = ModelRegistry.load(Path(__file__).resolve().parents[1] / "config" / "models.yaml")
+    for name in registry.names():
+        spec = registry.get(name)
+        if spec.runs_remotely:
+            continue
+        if spec.flash_attn is not None:
+            assert spec.flash_attn in {"auto", "on", "off"}, f"{name}: {spec.flash_attn}"
+        if spec.batch_size is not None and spec.ubatch_size is not None:
+            assert spec.ubatch_size <= spec.batch_size, name
+
+
 def test_empty_registry_is_safe_for_optional_components():
     registry = ModelRegistry.empty()
     assert registry.names() == []
@@ -171,3 +240,32 @@ def test_only_the_gpt_oss_profile_asks_for_chatml_marker_scrubbing():
     assert registry.get("gpt-oss:20b").scrub_chatml_markers is True
     for name in set(registry.names()) - {"gpt-oss:20b"}:
         assert registry.get(name).scrub_chatml_markers is False, name
+
+
+def _paired_registry() -> ModelRegistry:
+    original = ModelSpec(name="qwen3.8-27b", backend="llama_cpp_sharded", cpu_threads=4)
+    return ModelRegistry({"qwen3.8-27b:latest": original})
+
+
+def test_set_spec_replaces_and_restores_one_profile_in_memory():
+    registry = _paired_registry()
+    original = registry.get("qwen3.8-27b")
+    tuned = original.model_copy(update={"cpu_threads": 10})
+    assert registry.set_spec("qwen3.8-27b", tuned) is original
+    assert registry.get("qwen3.8-27b").cpu_threads == 10
+    # The bare name and the tag address the same entry, and no alias key is added, so an
+    # A/B round cannot leave a shadow profile behind.
+    assert registry.get("qwen3.8-27b:latest").cpu_threads == 10
+    assert len(registry._specs) == 1
+    assert registry.names() == ["qwen3.8-27b"]
+    assert registry.set_spec("qwen3.8-27b:latest", original) is not None
+    assert registry.get("qwen3.8-27b") is original
+
+
+def test_set_spec_can_remove_an_entry_and_ignores_unknown_names():
+    registry = _paired_registry()
+    assert registry.set_spec("no-such-model", None) is None
+    assert len(registry._specs) == 1
+    assert registry.set_spec("qwen3.8-27b", None) is not None
+    assert registry.names() == []
+    assert registry.get("qwen3.8-27b") is None

@@ -913,6 +913,10 @@ class ResidentModel:
                 if spec is not None and spec.cpu_threads is not None
                 else self._settings.hardware.cpu_threads
             ),
+            batch_size=spec.batch_size if spec is not None else None,
+            ubatch_size=spec.ubatch_size if spec is not None else None,
+            batch_threads=spec.batch_threads if spec is not None else None,
+            flash_attn=spec.flash_attn if spec is not None else None,
             keep_alive=(
                 f"{self._settings.deep_model.idle_unload_seconds}s" if deep else settings.keep_alive
             ),

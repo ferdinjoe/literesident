@@ -227,12 +227,18 @@ tokens** returned HTTP 200 with `finish_reason: length`. The run measured 26.9 p
 186.5 s to first token, a 3.7 s load, a 9.34 GiB peak working set, and `/v1/shards/status` still
 reported `evictions=0, failures=0`. A 1,153-token probe measured 21.4 prompt tokens/s.
 
-Prefill, not policy, is now the constraint, and it is not thread-limited: a manual backend started
-with `--threads-batch 20` reached 22.2 prompt tokens/s against 21.4 with the default batch threads, a
-4% difference inside run-to-run noise, so `--threads-batch` was not added to the spawn arguments.
-Budget roughly three minutes of prompt processing per 5,000 prompt tokens; a 32,768-token prompt
-would therefore take about twenty minutes before its first token. The window removes the refusal; it
-does not make long prompts interactive.
+Prefill, not policy, is now the constraint. A thread-count comparison for this profile was started on
+2026-12-07 and abandoned as unmeasurable in that form: `llama-server` on the 10.67 GiB artifact does
+not answer `/health` inside the harness's 240 s budget when the artifact is cold on `D:` (the same
+volume reads at 40.7 MiB/s, so a full load needs 53-427 s), which is what happened to the first
+attempt. A second pass, warm and repeated in strict alternation so every thread count sees the same
+page-cache state, is described in "CPU tuning sweep — 2026-12-07" below; no thread pin was added on
+the strength of any run recorded here, and `qwen4-35b-a3b-cpu` keeps the `cpu_threads: 10` measured on
+2026-12-06.
+
+Budget roughly three minutes of prompt processing per 5,000 prompt tokens; a 32,768-token prompt would
+therefore take about twenty minutes before its first token. The window removes the refusal; it does not
+make long prompts interactive.
 
 ## gpt-oss, DeepSeek-R1, and Nemotron import — 2026-12-07
 
@@ -296,6 +302,263 @@ marker nor be flushed at the end of the stream. Ordinary prose is never delayed.
 transition as separate fragments — one marker token per piece, with the template newline between the
 role and the channel, which is exactly what the live stream emitted — and assert that no other
 profile opts in.
+
+## CPU tuning sweep — 2026-12-07
+
+The registry already plumbs four per-profile knobs (`batch_size`, `ubatch_size`, `batch_threads`,
+`flash_attn`) into the native spawn through `native_tuning_flags()`, and `native_tuning_signature()`
+forces a respawn when a pin changes. Until 2026-12-07 none of them had been measured, and no profile
+in `config/models.yaml` sets one — the only thread pin in the registry is `cpu_threads: 10` on
+`qwen4-35b-a3b-cpu`, taken from a service-level run. The sweep exists to decide whether any of these
+deserves a pin.
+
+`.scratch/tuning_probe.py` spawns `llama-server` with exactly the arguments and environment the
+backend builds — same core shard, same `LLAMA_LITERESIDENT_SHARD_WINDOW_MIB=11264`, same
+`--no-warmup` — posts to `/completion` with `cache_prompt: false` at temperature 0, and reads the
+`timings` block llama.cpp reports for the child itself. That last part matters: the service wraps
+requests in a continuation loop, so its wall-clock numbers fold several prefills together. Every row
+is 48 completion tokens.
+
+### Qwen4 at 10 threads, 2,652-token prompt
+
+Four no-flag runs bracket the sweep, and every tuning variant falls inside the band they define.
+
+| Config | Flags | Load s | Prefill tok/s | Decode tok/s | Peak RSS GB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| baseline | — | 2.61 | 46.39 | 8.63 | 8.97 |
+| baseline repeat | — | 3.09 | 47.37 | 11.13 | 8.97 |
+| affinity baseline | — | 3.83 | 53.70 | 12.10 | 8.97 |
+| affinity baseline repeat | — | 2.60 | 47.24 | 11.17 | 8.97 |
+| `--flash-attn on` | | 3.11 | 45.39 | 11.06 | 8.97 |
+| `--batch-size 4096 --ubatch-size 1024` | | 2.57 | 49.73 | 8.95 | 9.10 |
+| `-ctk q8_0 -ctv q8_0` | | 2.54 | **38.56** | 8.68 | **8.57** |
+| `--cpu-mask FFC03 --cpu-strict 1` | | 2.57 | 48.42 | 12.40 | 8.97 |
+| `--poll 100` | | 3.10 | 47.01 | 10.98 | 8.97 |
+| `--poll 0` | | 3.11 | 47.11 | 11.08 | 8.97 |
+| `--prio 2` | | 2.57 | 47.49 | 11.26 | 8.97 |
+
+Prefill baselines alone span 46.39-53.70, so the 45.39 from `--flash-attn on` and the 49.73 from the
+larger batch are inside the noise the baselines generate. Decode spans 8.63-12.40 across all twelve
+runs with no ordering by config. The only value outside the prefill band is `-ctk q8_0 -ctv q8_0` at
+38.56 — 17% **slower** — and it is the only row that changes RAM (8.57 against 8.97 GB), which is the
+KV quantization buying 0.4 GiB by spending compute it does not have. `--cpu-mask FFC03` restricts the
+process to the measured performance cores (logical 0 and 10-19 run a loop benchmark at 14.4-15.9
+Mops/s, 2-9 at 7.1-7.4, 20-21 at 6.0), and 48.42 sits inside the baseline band, so core selection is
+not the limiter either.
+
+**No flag is pinned on the strength of these runs.** The knobs stay available so a different host can
+be tuned with the same harness. Note what the sweep says about the default itself: this build's
+`--flash-attn` default is `auto`, and since no profile passes the flag, `auto` is what every sharded
+server already runs with — the `--flash-attn on` row above differs from the baselines by less than
+their own spread, so `auto` needs no override either way.
+
+### The confound the sweep exposed
+
+The same harness run against a small profile makes the reason for the null result obvious. Ten configs
+were swept in order; the no-flag baseline row opened and closed it.
+
+| Row | Flags | Load s | Prefill tok/s | Decode tok/s |
+| --- | --- | ---: | ---: | ---: |
+| first baseline | — | 4.13 | 74.49 / 80.47 | 11.74 / 11.94 |
+| mid-sweep variants | various | 3.57-4.10 | 83.89-108.81 | 7.42-16.73 |
+| final baseline | — | 2.07 | **147.55-153.05** | **25.56-30.33** |
+
+Identical arguments, and the second baseline is roughly twice the first. What changed between them is
+that the page cache now holds the artifact. Every "winning" variant in the middle of that sweep sits
+between the two baselines, which is why the Qwen4 table above only compares runs taken after the same
+warm-up. Any tuning claim made from a single cold-versus-warm pair is a page-cache measurement
+wearing a flag's name.
+
+### Load-mode and page-lock results
+
+`--mlock` is not a flag in this build; the argument table rejects it outright
+(`error: invalid argument: --mlock`) and the equivalents are refused by the sharded loader itself:
+
+- `-lm mlock` → `llama_model_load: error loading model: runtime GGUF sharding requires mmap-backed model files`
+- `-lm mmap+mlock` → `llama_model_load: error loading model: runtime GGUF sharding is incompatible with mlock`
+
+So pinning weights is architecture-level, not a Windows gap: the lease model needs the OS to be able
+to drop shard pages, and `mlock` forbids exactly that. A separate check confirms the alternative
+route is also closed on this host — `VirtualLock` of 1, 2 or 4 GiB from one process returns error
+1453 (`ERROR_NOT_ENOUGH_QUOTA`); 4 KiB succeeds. The working-set lock quota is a few hundred
+megabytes, orders below any artifact here.
+
+### What actually sets load time
+
+Reading 26.13 GiB of shard files off `D:` took 657.3 s — **40.7 MiB/s**. A `FILE_FLAG_NO_BUFFERING`
+read of a cold file on the same volume measured 41.1 MiB/s, so the 40.7 is the device, not the
+runtime. The same bytes read a second time, cached, run at 4,880.5 MiB/s, and the machine's NVMe
+volume measures 4,586.7 MiB/s unbuffered. Sequential and random access cost the same ~25 ms per MiB;
+only the byte count matters.
+
+That ratio is the cold/warm split on Qwen4: cold artifact loads in 53.37 s and prefills at 4.80-21.5
+prompt tokens/s, warm loads in 2.54-3.83 s and prefills at 45.39-53.70.
+
+Prefetching the artifact before the load was tried and rejected on the numbers. Reading all 21.79 GiB
+first took 546.97 s and produced an 18.93 s load at 53.13 prompt tokens/s — first token at about
+615 s instead of the 268 s the same request takes without the prefetch. Warming the cache in a
+background process costs more than the load it accelerates.
+
+`/v1/shards/status` now reports `load_throughput` (`src/literesident/models/sharded_llama_cpp.py`:
+artifact bytes divided by the measured load time, with `apparent_mib_per_s` and `seconds_per_gib`), so
+a five-minute load identifies itself as a 41 MiB/s volume instead of looking like a hang. The rate is
+apparent rather than a device benchmark — a load maps shards and never touches pages it does not
+need — but it separates the two cases an operator cannot otherwise tell apart, and it is the number
+that makes moving `data/runtime_shards` to faster media measurable before and after.
+
+The same status now also carries `manifest_file`, the absolute path of the manifest the attached
+runtime read. Benchmark tooling uses it to sample the real sidecars for a page-cache label
+(`src/literesident/performance/cache_probe.py`); nothing on the chat path reads it.
+
+## Verified artifact migration — 2026-12-08
+
+Because the whole artifact set lives on a volume that reads at 40.7 MiB/s, moving it to faster media
+is the only change with a 100x ceiling available, and a full move takes long enough to be
+interrupted. `scripts/migrate_artifacts.py` is the tool for it; it **defaults to a dry run**.
+
+```
+./.venv/Scripts/python.exe scripts/migrate_artifacts.py --dest E:/runtime_shards --all-profiles
+```
+
+That printed, against the real 109.02 GiB set: 15 profiles, `117,055,365,748 bytes`, destination
+free 482.93 GiB, `space check: ok`, `estimated copy time 45 min 42 s at 40.7 MiB/s`, and
+`dry run: nothing was copied. Add --apply to run the migration.` The estimate is arithmetic on a
+measured read rate, and the report carries `estimate_is_model: true` so nobody quotes it as a
+measured copy.
+
+Three invariants make the tool safe, each covered by a test in `tests/test_artifact_migration.py`
+(21 tests):
+
+- **It cannot destroy a source.** A source file is only ever opened for reading; there is no unlink
+  of a source path anywhere in `src/literesident/models/artifact_migration.py`. The only files it
+  deletes are its own `.part` outputs after a hash mismatch.
+- **A profile is either complete or invisible.** `manifest.json` is the last file written and only
+  after every other file in that profile verifies against its manifest SHA-256, so an interrupted
+  profile is not adoptable by the runtime instead of being half-present.
+- **It never writes configuration.** It prints the one line to change
+  (`    artifacts_root: <dest>`) and says the service must be restarted, because
+  `data/runtime_shards/.native-runtime.json` stores an absolute `core` path.
+
+`--apply` copies to `<name>.part`, `os.replace`s it into place, and resumes an interrupted file from
+the bytes already present — `tests/test_shard_warmup` sibling
+`test_resume_does_not_reread_the_bytes_already_on_disk` counts source reads to prove a resumed
+128 KiB file re-reads only the missing half. The whole `.part` is hashed afterwards, so resumed
+bytes are still verified. Copies run at thread I/O priority LOW where the host supports it; class 1
+and value 1 were proven on this machine by reading the value back (class 8 and `VERY_LOW` both
+return `ERROR_INVALID_PARAMETER`), and an unsupported host says so instead of failing.
+
+## Post-load shard warm-up — 2026-12-08
+
+Task 3 adds an **opt-in, off-by-default** sequential read of a profile's stream sidecars
+(`src/literesident/models/shard_warmup.py`, `backends.llama_cpp_sharded.warmup`). It runs inside
+`preload()` after the native server is ready and before the first request streams, in a worker
+thread, and it is the pass the pre-load prefetch experiment rejected — so its position, not its
+idea, is the change. `ShardedLlamaCppBackend.preload` records `_load_latency_s` *before* the pass so
+`load_throughput` still describes only the load, and the pass runs *outside* `_process_lock` so
+`unload_model`/`close` can reach the event its thread polls; holding the lock across it deadlocks
+the stop path, which the cancellation test caught.
+
+`/v1/shards/status` now carries `warming`, `warmup` (state, bytes, files, fraction, seconds, probe
+rate, reason/error) and `warmup_label`; the UI shows `Warming…` on the model row, keeps polling while
+the pass runs, and the load button is disabled during it. `ShardSnapshot` records
+`warmup_state/seconds/bytes` so a paired benchmark can say afterwards which arm actually warmed.
+
+**The benefit is not measured, and one measured fact says it may be unreachable on this host.** The
+gate that makes the pass safe also disables it here. With the service loaded, free RAM measured
+**6.78 GiB** of 31.50 GiB, and the profiles whose streams are large enough to need warming are all
+bigger than that:
+
+| profile | stream sidecars | cold pass at 40.7 MiB/s | with `require_free_ram` at 6.78 GiB free |
+| --- | --- | --- | --- |
+| gpt-oss-20b | 10.68 GiB | 269 s | self-skips |
+| qwen4-35b-a3b-cpu | 10.46 GiB | 263 s | self-skips |
+| qwen38-27b-cpu | 8.20 GiB | 206 s | self-skips |
+| qwen3-14b | 7.63 GiB | 192 s | self-skips |
+| deepseek-r1-14b / qwen2.5-14b / qwen2.5-coder-14b | 7.36 GiB | 185 s | self-skips |
+| mistral-7b | 3.90 GiB | 98 s | runs |
+| gemma4-e4b | 2.24 GiB | 56 s | runs |
+
+Every one of the 15 profiles probed **cold** at the time of writing (16.0-125.0 MiB/s sample reads,
+all below the 450 MiB/s warm threshold), so the skip above is the RAM gate, not the cache probe.
+All 15 together are 80.76 GiB of stream bytes — 33.9 min of reading.
+
+The pass only ever runs for the profiles that already fit comfortably, which is the opposite of the
+set the bandwidth problem is about. That is the honest reason `enabled` stays `false`, and the
+reason the first-request A/B has not been run: it needs a config change plus a restart of the live
+service, and a cold cache cannot be forced on demand without a privileged page-cache flush. To
+measure it on a profile the gate does allow:
+
+```
+# config/settings.yaml -> backends.llama_cpp_sharded.warmup.enabled: true, then restart the service
+./.venv/Scripts/python.exe scripts/run_benchmark.py --paired --model mistral-7b --repeats 3
+```
+
+The `runs.csv` columns `warmup_state`, `warmup_seconds` and `cache_state` distinguish the arms;
+`paired.py` refuses to average across cache states.
+
+## Window admission rule — 2026-12-08
+
+A bounded window is only safe while it is at least as wide as the stream it has to page through.
+The evidence is the gpt-oss narrowing recorded above: 6,144 MiB against a 10,934 MiB stream left
+the peak working set unchanged at 19.07 GB and dropped decode from 14.40 to 1.89 tokens/s. That
+failure is silent — the model loads, answers, and crawls — so the runtime now decides it before
+spawning instead of after measuring it.
+
+`src/literesident/models/shard_admission.py` reads the decision inputs from the artifact rather
+than from a label:
+
+- the **stream total** is summed from the manifest's `streamable` entries (no disk reads);
+- the **expert count** is read out of the GGUF core the server is about to load, by walking only
+  the metadata section (`read_gguf_experts`) — the same `<arch>.expert_count` the inventory
+  script uses, so a profile cannot be mis-declared as dense by an edited config.
+
+Measured from the installed cores on 2026-12-08, with the shipped `shard_window_mib: 11264`:
+
+| profile | experts (from core) | stream MiB | window verdict |
+| --- | --- | --- | --- |
+| gpt-oss:20b | 32 (4 used) | 10,934 | admitted, 330 MiB margin |
+| qwen4-35b-a3b-cpu | 256 (8 used) | 10,707 | admitted, 557 MiB margin |
+| 13 other profiles | not declared | 1,291 – 8,399 | dense, never refused |
+
+No profile is refused by the current configuration, which is what makes the rule safe to ship on
+by default (`backends.llama_cpp_sharded.admission.refuse_moe_under_window: true`). A refusal
+happens before `_stop_process_locked`, so lowering the window under a running model rejects the
+new config instead of killing the server that is answering. The message is the numbers:
+
+```
+a 6,144 MiB mmap window cannot stream the 10,934 MiB of layer shards this 32-expert model
+reads through (short by 4,790 MiB); the gpt-oss window experiment measured 1.89 tokens/s below
+the stream against 14.40 tokens/s with the window at or above it. Raise shard_window_mib to at
+least 10,934 MiB, or set backends.llama_cpp_sharded.admission.refuse_moe_under_window to false
+to load it anyway.
+```
+
+The second half of the rule never blocks. Free RAM moves while the service runs and the RAM
+guard owns admission, so page pressure is only reported — as `admission_state`,
+`admission_label` and the full `admission` numbers in `/v1/shards/status`, the chat UI's model
+row and the connection label. Measured while the service held gpt-oss, free RAM was 4,317 MiB:
+
+```
+stream 10,934 MiB + reserve 2,048 MiB above 4,317 MiB free
+```
+
+That is the same collapse seen from the RAM side, and 11 of the 15 profiles read degraded at that
+instant for exactly this reason. It is a label with numbers, not a claim that the load is wrong.
+
+Cost and safety notes: the header walk measured 0.05–0.82 s per core (5.91 s for all 15) and runs
+in a worker thread, so it never blocks the loop; it is cached per core path + size + mtime, so a
+polled `/v1/shards/status` pays it once and a replaced artifact invalidates it. A core whose
+metadata cannot be walked reports `profile_kind: unknown`, skips the MoE refusal — an unreadable
+header must not cost a working model — and says so in the label. `runs.csv` gained
+`admission_state`, `admission_shortfall_bytes`, `admission_over_commit_bytes` and `expert_count`
+so a benchmark run can show afterwards which window it measured.
+
+Verified by `tests/test_shard_admission.py` (33 tests): the reader against real GGUF bytes built
+in a temp directory (declared, absent, zero, wrong magic, wrong version, truncated, implausible
+count, missing file); the rule at the boundaries (window == stream admits, stream + reserve ==
+free RAM is not degraded); MoE refusal, dense warning, and the knobs switched off; the backend
+refusing before it spawns and before it stops anything; the cache and its mtime invalidation; and
+that a healthy running server is not re-admitted by an ordinary request.
 
 ## Direct-Ollama check — 2026-12-07
 
@@ -524,3 +787,164 @@ All four increments below were completed and verified on 2026-11-27. Native dens
 - **Affinity starvation:** enforce per-task quotas and report affinity evictions.
 - **Alias double counting:** group by digest while preserving every model name in reports.
 - **Capability-score transfer:** use a fixed local suite and never equate projected simulated capability with measured quality.
+
+## Router trace hook and the expert-cache model — 2026-12-08
+
+Task 5 asks whether leasing the byte range of a *selected expert*, instead of a whole layer shard,
+would pay for itself. Two pieces answer it: an opt-in recorder inside the patched fork, and an
+offline replay of what a byte-budgeted cache would have done with the routing it records.
+
+### The recorder is off unless you name a file
+
+`.scratch/llama.cpp/src/llama-expert-trace.{h,cpp}` adds `llama_expert_trace`, created in
+`llama_context` only when `LLAMA_LITERESIDENT_EXPERT_TRACE` names a path - `create()` returns
+`nullptr` otherwise, so the only cost on the serving path is a pointer test. It records after
+`graph_compute` returns and never writes back into the graph, so it cannot move a number the model
+produced. `LLAMA_LITERESIDENT_EXPERT_TRACE_TASK` tags the file so several tasks can be replayed
+together.
+
+Two properties of this fork had to be measured rather than assumed:
+
+- `MUL_MAT_ID` is wired as `(weights, activations, ids)` here - `ggml_mul_mat_id_ext` in
+  `ggml/src/ggml.c` and `ggml_compute_forward_mul_mat_id` in `ggml/src/ggml-cpu/ggml-cpu.c` both
+  read it in that order, while upstream uses `(ids, weights, activations)`. Reading `src[1]` for
+  the weights yields the activations, whose name never matches `blk.%d.`, and the trace silently
+  holds zero records.
+- `selected_experts` is an un-evaluated graph node at build time (`llama-graph.cpp:2481`), the
+  backend copy callback only fires behind `ggml_backend_sched_is_host_weight`
+  (`ggml-backend.cpp:2425`, never true CPU-only), and the MCT1 path needs a constructed MoE cache.
+  The only place the ids are readable CPU-only is after the compute, which is why the hook lives in
+  `llama-context.cpp`.
+
+A diagnostic must never abort a generation, so an id outside `[0, ne[2])` is logged once with the
+full `ne`/`nb` of the ids tensor and the record is skipped rather than written wrong.
+
+Records are `u16` ids: `kind 1` geometry (layer, name, ggml type, expert count, per-expert stride,
+tensor bytes) once per tensor, then `kind 2` routing (layer, step, token count, picks per token,
+the ids). 24 tokens of gpt-oss routing is about 46 KB.
+
+### Expert tensors are stacked and contiguous, and their stride is not uniform
+
+Measured from the installed layer shards on 2026-12-08 with
+`scripts/expert_cache_sim.py --dump-geometry --manifest ...`:
+
+| profile | layers | experts | top-k | bytes per expert | k across layers | share of the stream |
+| --- | --- | --- | --- | --- | --- | --- |
+| gpt-oss:20b | 24 | 32 | 4 | 13,253,760 (4,406,400 per tensor) | 1,213 MiB | 11.10 % |
+| qwen4-35b-a3b-cpu | 41 | 256 | 8 | varies per layer | 291 MiB | 2.72 % |
+
+- gpt-oss stacks `blk.N.{gate,up,down}_exps.weight` as `(2880, 2880, 32)` in MXFP4 (ggml type 39),
+  span 141,004,800 B, plus `(2880, 32)` f32 biases. The stride is uniform and `nb[2]` is exactly one
+  expert. 4,406,400 % 4096 = 3200, so **an expert does not start on a page boundary**.
+- qwen4's per-expert stride changes with depth: 843,776 B for layers 0-31, 1,073,152 B for 32-39,
+  1,769,472 B for layer 40. Every one of those is a whole multiple of 4096. Nothing in the
+  architecture names a single expert size, so any lease table has to be per layer, not per model.
+- `general.alignment` is absent from both installed cores, so the GGUF default of 32 bytes is what
+  the tensor offsets honour. Stacks sit back to back with no per-expert padding.
+
+### The model, and what it says
+
+`scripts/expert_cache_sim.py` replays routing against an LRU of byte-budgeted expert blocks
+(`lru`, and `lru_affinity`, which prefers to evict a block belonging to another task). It rounds
+each lease up with `--page-bytes 4096` and adds the bytes no expert cache can avoid - attention,
+router, norms - read from the same GGUF tables.
+
+**A live MoE capture is not available on this host, and that is now measured, not assumed.** Two
+attempts to trace gpt-oss were ended by the driver's own RAM floor: the server reached a 16.59 GiB
+working set *during load* (`/health` still 503) with free RAM at 1.98 GiB and then 1.65 GiB, against
+the service's own telemetry of `backend_rss_gb: 12.05` for that profile. `load_tensors` maps every
+stream shard whole and only converts them to windowed placeholders after the tensors exist, so the
+window bounds the decode, never the load. With qwen4 already served from this machine, the 13.16
+GiB gpt-oss artifact has no room to load.
+
+What *did* run is the dense profile `qwen3.5:4b`, which is small enough to load twice. Tracing
+against it is a real live-server proof of the two properties the recorder promises:
+
+- the file it wrote is 26 bytes - exactly the header (magic, version, task length, `dense-noop`,
+  flags) with no geometry and no routing records, which is right for a model with no `MUL_MAT_ID`
+  node, and the reader reports it as "no geometry records, the trace captured no MoE layer";
+- 24 tokens at seed 42, temperature 0, came back **byte-identical** from the tracing build and the
+  stock build, with `predicted_ms` 1559.7 against 1555.7 and `prompt_ms` 451.0 against 455.9 - one
+  graph step of pointer tests is inside the noise of a 68-second load.
+
+So the hook is proven live on a dense model and proven parseable on the byte layout; it is *not*
+proven to emit routing records from a live MoE run, because that load has nowhere to go on this
+host. The synthetic sweep below is what stands in for it.
+
+So the sweep below is generated routing (`--synthesize`, seed 0, 64 tokens, `--page-bytes 4096`) over
+measured bytes; `--shared-cache` was run separately. The hit rates are properties of the routing
+model, not of these routers. To rebuild either table: The hit rates are
+properties of the routing model, not of these routers:
+
+| profile | capacity | uniform | zipf | task_affine | temporal | MiB/token range |
+| --- | --- | --- | --- | --- | --- | --- |
+| gpt-oss:20b | 1 GiB | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 1276.7 |
+| gpt-oss:20b | 2 GiB | 12.5 % | 32.5 % | 31.2 % | 62.7 % | 1245 - 1270 |
+| gpt-oss:20b | 4 GiB | 38.8 % | 61.8 % | 71.4 % | 78.0 % | 1237 - 1257 |
+| gpt-oss:20b | 8 GiB | 76.4 % | 85.7 % | 86.7 % | 88.5 % | 1232 - 1238 |
+| qwen4-35b-a3b-cpu | 1 GiB | 9.0 % | 40.5 % | 19.7 % | 67.0 % | 1397 - 1401 |
+| qwen4-35b-a3b-cpu | 8 GiB | 56.6 % | 70.0 % | 68.9 % | 78.4 % | 1396 - 1398 |
+
+The table above replays each trace against its own cache, which is why `lru` and `lru_affinity` tie.
+Run with `--shared-cache`, four task-tagged traces contend for one resident set, and the eviction
+rule still barely matters: at 8 GiB the affinity policy lands within 0.5 percentage points of plain
+LRU on every routing model (zipf 92.04 % against 92.46 %, task_affine 93.77 % against 93.72 %,
+temporal 95.49 % against 95.56 %), because a byte budget large enough to hold four tasks' expert
+sets makes the eviction *order* irrelevant. What the cache is doing under contention is visible
+across the two arms at 1 GiB versus 8 GiB: at 8 GiB the shared cache hits 92-96 % where the 1 GiB
+cache hits 0 %, i.e. the whole effect is capacity, not policy.
+
+The decisive column is not the hit rate. It is what the cache *cannot* remove:
+
+- gpt-oss streams 10,934 MiB of layer shards per token; 1,226 MiB/token is non-expert, and the top-4
+  experts are only 50.56 MiB/token. A perfect expert cache changes the leased per-token byte path
+  from 1,276.7 MiB to 1,226.2 MiB - 4.0 %.
+- Across four routing assumptions at 8 GiB, gpt-oss's leased byte path lands between 1,231.95 and
+  1,238.11 MiB/token: a **0.5 % spread**. qwen4's spans 1,396.4-1,398.0 MiB: **0.1 %**.
+- The byte path is not what limits this host either. 14.40 tokens/s over 10,934 MiB/token would
+  demand 157 GiB/s; the measured device does 4,586.7 MiB/s. Today's stream is served from resident
+  RAM, and leasing cannot make a cached byte faster to read.
+
+### Go / no-go
+
+**No-go on throughput. Conditional go only as a memory-footprint feature, and not yet.**
+
+The reasoning, with the assumptions attached:
+
+1. Leasing cannot raise tokens/s while the window already covers the stream, which is the admitted
+   configuration for both MoE profiles (330 MiB and 557 MiB of margin). It would raise it only in
+   the regime where the window is *below* the stream, and the admission rule now refuses that.
+   *Assumption:* one MoE model stays resident at a time.
+2. What leasing does buy is a smaller required resident set: 1,226 MiB of unavoidable bytes plus a
+   cache, against the 11,264 MiB window both profiles need today. That is a real product gain -
+   headroom for a second profile, or for KV cache - but it is a RAM feature, not a speed feature,
+   and the stated problem is speed.
+3. The value is insensitive to the missing capture. Four routing models spanning "no locality" to
+   "strong task locality" move the answer by 0.1-0.5 %, because the non-leaseable floor dominates. A
+   real trace would sharpen a number that cannot change the decision. The same run says the
+   task-affinity half of the design is not where the money is either: it changes the hit rate by at
+   most half a point once the cache is big enough to matter.
+4. Implementation cost is not trivial and one profile blocks it: gpt-oss experts are 4,406,400 B and
+   not page aligned, so a lease cannot be expressed as a page-aligned mapping of one expert. Windows
+   maps pages, so leasing expert *k* also pulls in the tail of *k-1* and the head of *k+1*. At 4 KiB
+   granularity that is 2.1 % of extra bytes on an already 4 %-of-the-path saving; at 2 MiB huge pages
+   the whole layer arrives in one lease, which is the behaviour today. qwen4's strides are page
+   aligned and would lease cleanly.
+5. The recorder is worth keeping regardless: it is the only instrument that can show whether a real
+   router's expert set is small enough to cache, and it costs nothing while the env var is unset.
+
+To get the missing measurement, free the load: stop the service (or use a host with more than 20 GiB
+free) and then
+
+```
+./.venv/Scripts/python.exe .scratch/capture_expert_trace.py --which trace --port 60011 \
+    --task document-qa --trace-name gpt-oss-document-qa.lret --result .scratch/capture-trace.json
+./.venv/Scripts/python.exe .scratch/capture_expert_trace.py --which stock --port 60012 \
+    --result .scratch/capture-stock.json          # same prompt, seed 42, temp 0: output must match
+./.venv/Scripts/python.exe scripts/expert_cache_sim.py \
+    --manifest data/runtime_shards/gpt-oss-20b/manifest.json \
+    --trace data/expert_traces/gpt-oss-document-qa.lret --page-bytes 4096
+```
+
+The driver refuses to start under `--min-free-gib` (16.0 by default) and terminates its own server
+the moment free RAM falls under `--floor-gib` (3.0), which is how both aborted runs ended.

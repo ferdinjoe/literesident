@@ -172,6 +172,42 @@ class OpenAiCompatEndpointSettings(BackendEndpointSettings):
     )
 
 
+class ShardWarmupSettings(BaseModel):
+    """An optional sequential pass over the stream shards, after the load and before chat traffic.
+
+    Off by default. Pre-load prefetching was measured and rejected on this host
+    (docs/model_sharding.md: 546.97 s to read 21.79 GiB, first token at ~615 s instead of 268 s),
+    so this pass runs only after the model is already loaded and only when the cache probe says
+    the shards are cold.
+    """
+
+    model_config = _FORBID_EXTRA
+
+    enabled: bool = False
+    chunk_mib: int = Field(4, ge=1, le=64)
+    skip_when_warm: bool = True
+    require_free_ram: bool = True
+
+    @property
+    def chunk_bytes(self) -> int:
+        return self.chunk_mib * (BYTES_PER_GB // 1024)
+
+
+class ShardAdmissionSettings(BaseModel):
+    """Window and page-residency checks applied to a native shard load.
+
+    Both rules use the artifact's own numbers - the stream total from the manifest and the expert
+    count from the GGUF core header - so neither depends on a profile being labelled by hand.
+    The MoE rule refuses; the residency rule only reports, because free RAM moves while the
+    service runs and the RAM guard already owns admission.
+    """
+
+    model_config = _FORBID_EXTRA
+
+    refuse_moe_under_window: bool = True
+    report_page_pressure: bool = True
+
+
 class ShardedLlamaCppEndpointSettings(OpenAiCompatEndpointSettings):
     """A managed llama-server process with native layer-shard streaming."""
 
@@ -182,6 +218,8 @@ class ShardedLlamaCppEndpointSettings(OpenAiCompatEndpointSettings):
     startup_timeout_seconds: float = Field(900.0, gt=0)
     shutdown_timeout_seconds: float = Field(15.0, gt=0)
     poll_interval_seconds: float = Field(0.2, gt=0)
+    warmup: ShardWarmupSettings = Field(default_factory=ShardWarmupSettings)
+    admission: ShardAdmissionSettings = Field(default_factory=ShardAdmissionSettings)
 
 
 class BackendsSettings(BaseModel):
@@ -625,6 +663,21 @@ class PerformanceBenchmarkSettings(BaseModel):
     seed: int = Field(42, ge=0)
 
 
+class PerformanceCacheProbeSettings(BaseModel):
+    """Page-cache probe used to label benchmark runs.
+
+    This is benchmark-only policy: the chat route never probes the cache, so turning it
+    off cannot change inference behavior, only the labels attached to measured runs.
+    """
+
+    model_config = _FORBID_EXTRA
+
+    enabled: bool = True
+    samples: int = Field(4, ge=1, le=64)
+    chunk_mib: int = Field(2, ge=1, le=64)
+    cold_threshold_mib_per_s: float = Field(450.0, gt=0)
+
+
 class PerformanceContextSettings(BaseModel):
     """Hard caps for the performance context builder.
 
@@ -668,6 +721,9 @@ class PerformanceSettings(BaseModel):
     model_config = _FORBID_EXTRA
 
     benchmark: PerformanceBenchmarkSettings = Field(default_factory=PerformanceBenchmarkSettings)
+    cache_probe: PerformanceCacheProbeSettings = Field(
+        default_factory=PerformanceCacheProbeSettings
+    )
     context: PerformanceContextSettings = Field(default_factory=PerformanceContextSettings)
 
 

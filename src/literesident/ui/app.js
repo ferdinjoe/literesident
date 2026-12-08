@@ -184,14 +184,19 @@
 
     function nativeShardState(shards) {
       const loading = shards?.loading === true;
+      const warming = shards?.warming === true;
       const active = shards?.runtime_attached === true
         && shards?.capability === 'windows-native-layer-stream-v1'
         && (shards.failures || 0) === 0
         && shards.stream_shards > 0;
       return {
         loading,
+        warming,
+        warmupLabel: shards?.warmup_label || '',
+        admissionState: shards?.admission_state || '',
+        admissionLabel: shards?.admission_label || '',
         active,
-        fault: !loading && Boolean(shards?.error || (shards?.active_model && !active)),
+        fault: !loading && !warming && Boolean(shards?.error || (shards?.active_model && !active)),
       };
     }
 
@@ -797,7 +802,15 @@
       const selected = models.find(model => model.id === state.model);
       const remoteSelected = Boolean(selected?.remote) || isCloudRef(state.model);
       const shards = state.bootstrap?.shards;
-      const { loading: nativeLoading, active: nativeActive, fault: nativeFault } = nativeShardState(shards);
+      const {
+        loading: nativeLoading,
+        warming: nativeWarming,
+        warmupLabel,
+        admissionState: nativeAdmission,
+        admissionLabel,
+        active: nativeActive,
+        fault: nativeFault,
+      } = nativeShardState(shards);
       $('#modelLabel').textContent = selected?.label
         || (isCloudRef(state.model) ? cloudLabel(state.model)
           : state.model ? `Model: ${state.model}` : 'Loading model');
@@ -825,13 +838,24 @@
         const status = document.createElement('span');
         status.className = 'option-state';
         const modelLoading = nativeLoading && model.id === shards.active_model;
-        status.textContent = modelLoading ? 'Loading…' : model.loaded ? (nativeActive ? 'Loaded · shards active' : 'Loaded') : model.available ? 'Ready · CPU' : 'Not installed';
+        const modelWarming = nativeWarming && model.id === shards.active_model;
+        status.textContent = modelLoading
+          ? 'Loading…'
+          : modelWarming
+            ? 'Warming…'
+            : model.loaded ? (nativeActive ? 'Loaded · shards active' : 'Loaded') : model.available ? 'Ready · CPU' : 'Not installed';
         const detail = document.createElement('small');
         const runtime = model.backend === 'llama_cpp_sharded'
-          ? (!model.available ? 'Native layer shards not installed · ' : model.loaded && nativeActive ? 'Native shards active · ' : 'Native layer shards · ')
+          ? (modelWarming && warmupLabel ? `${warmupLabel} · `
+            : !model.available ? 'Native layer shards not installed · '
+            : model.loaded && nativeActive ? 'Native shards active · ' : 'Native layer shards · ')
           : '';
         const context = model.context_tokens ? ` · ${model.context_tokens.toLocaleString()} context` : '';
-        detail.textContent = `${runtime}CPU only · ${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
+        // The verdict carries its own numbers, so the row states the shortfall instead of a
+        // colour. Only the loaded profile has one: it comes from the artifact's own metadata.
+        const admission = admissionLabel && model.id === shards.active_model
+          ? `${admissionLabel} · ` : '';
+        detail.textContent = `${runtime}${admission}CPU only · ${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
         option.append(name, status, detail);
         option.addEventListener('click', () => {
           if (!model.available) {
@@ -946,10 +970,10 @@
       const online = health?.status === 'ok';
       $('#connectionDot').className = `status-dot ${online && !nativeFault ? 'online' : 'offline'}`;
       $('#localDot').className = `status-dot ${online ? 'online' : 'offline'}`;
-      $('#connectionLabel').textContent = !online ? 'Backend offline' : nativeLoading ? 'Loading native model…' : nativeFault ? 'Native shard status unavailable' : nativeActive ? `Native shards active · ${shards.stream_shards}` : 'Local API ready';
+      $('#connectionLabel').textContent = !online ? 'Backend offline' : nativeLoading ? 'Loading native model…' : nativeWarming ? 'Warming shard cache…' : nativeFault ? 'Native shard status unavailable' : nativeActive ? `Native shards active · ${shards.stream_shards}${nativeAdmission === 'degraded' ? ' · stream above free RAM' : ''}` : 'Local API ready';
       $('#ramLabel').textContent = health?.ram?.available_gb != null ? `${health.ram.available_gb.toFixed(1)} GB available · ${health.model_budget_gb} GB model budget` : 'RAM status unavailable';
       [$('#loadModel'), $('#drawerLoadModel')].forEach(button => {
-        button.disabled = state.streaming || state.loading || nativeLoading
+        button.disabled = state.streaming || state.loading || nativeLoading || nativeWarming
           || remoteSelected || !modelAvailable() || selected?.loaded;
         button.title = remoteSelected
           ? `${$('#modelLabel').textContent} runs on the provider's servers · nothing to load`
@@ -1250,10 +1274,17 @@
       ]);
     }
 
+    function shardPassRunning(shards) {
+      // Warming is a second long pass the operator waits on after the load, and the load request
+      // itself is still in flight while it runs, so state.loading must not stop the poll.
+      return Boolean(shards?.loading || shards?.warming);
+    }
+
     function scheduleNativeShardRefresh() {
       clearTimeout(state.shardRefreshTimer);
       state.shardRefreshTimer = null;
-      if (!state.bootstrap?.shards?.loading || state.loading || state.streaming) return;
+      const shards = state.bootstrap?.shards;
+      if (!shardPassRunning(shards) || (!shards.warming && (state.loading || state.streaming))) return;
       state.shardRefreshTimer = setTimeout(refreshNativeShardStatus, 2000);
     }
 
@@ -1266,7 +1297,7 @@
         if (!state.bootstrap) return;
         state.bootstrap = { ...state.bootstrap, shards };
         updateModelUI();
-        if (!shards.loading) {
+        if (!shardPassRunning(shards)) {
           await refreshBootstrap();
           return;
         }

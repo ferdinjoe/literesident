@@ -28,6 +28,8 @@ data/knowledge/*
 !data/knowledge/.gitkeep
 data/memory/*
 !data/memory/.gitkeep
+data/expert_traces/*
+!data/expert_traces/.gitkeep
 data/external_providers.json
 data/runtime_shards*/
 *.gguf
