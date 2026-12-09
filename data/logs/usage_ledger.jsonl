@@ -69,3 +69,12 @@
 {"timestamp":"2026-12-09T05:33:07.120634Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1761,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-09T05:33:35.392028Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":918,"output_tokens":116,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-09T05:38:33.924085Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":338,"output_tokens":126,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:31:52.496427Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":862,"output_tokens":406,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:32:47.867693Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1061,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:33:05.948898Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1349,"output_tokens":247,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:35:45.909631Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1360,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:36:09.189097Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1264,"output_tokens":148,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:43:02.265313Z","day":"2026-12-09","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":1948,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:43:59.672817Z","day":"2026-12-09","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":2024,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:58:40.556525Z","day":"2026-12-09","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":1977,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T06:59:33.631170Z","day":"2026-12-09","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":2053,"output_tokens":512,"input_source":"backend","output_source":"backend"}
