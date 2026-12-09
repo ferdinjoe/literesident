@@ -127,10 +127,11 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for name in manifest.metadata["installed_names"]
     )
-    assert len(catalog.manifests) == 18
-    assert len(installed_names) == 19
-    assert len(set(installed_names)) == 19
+    assert len(catalog.manifests) == 19
+    assert len(installed_names) == 20
+    assert len(set(installed_names)) == 20
     assert catalog.get("nemotron-mini:4b").architecture == "nemotron"
+    assert catalog.get("param2-17b-a2-4b-cpu").architecture == "bailingmoe2"
     assert catalog.get("deepseek-r1:14b").architecture == "qwen2"
     assert catalog.get("gpt-oss:20b").architecture == "gpt-oss"
     assert catalog.get("qwen38-27b-cpu").digest == catalog.get(
@@ -442,6 +443,154 @@ def test_qwen4exp_expert_shards_declare_the_full_expert_range():
     assert [len(shard.expert_ids) for shard in experts] == [256, 256, 256]
     assert {shard.layer_start for shard in experts} == {0, 1}
     assert all(shard.residency == "stream" and shard.evictable for shard in experts)
+
+
+# Measured from Param2-17B-A2.4B-Thinking-Q4_K_M.gguf on 2026-12-09: 292 tensors over 21
+# blocks, 64 routed experts fused per projection, 2 shared experts as unstacked weights,
+# and one leading dense block (bailingmoe2.leading_dense_block_count = 1) whose FFN triple
+# only appears in blk.0.
+PARAM2_MEASURED_SUFFIXES = (
+    "attn_k_norm.weight",
+    "attn_norm.weight",
+    "attn_output.weight",
+    "attn_q_norm.weight",
+    "attn_qkv.weight",
+    "exp_probs_b.bias",
+    "ffn_down.weight",
+    "ffn_down_exps.weight",
+    "ffn_down_shexp.weight",
+    "ffn_gate.weight",
+    "ffn_gate_exps.weight",
+    "ffn_gate_inp.weight",
+    "ffn_gate_shexp.weight",
+    "ffn_norm.weight",
+    "ffn_up.weight",
+    "ffn_up_exps.weight",
+    "ffn_up_shexp.weight",
+)
+
+PARAM2_METADATA = (
+    ("general.architecture", 8, "bailingmoe2"),
+    ("general.file_type", 4, 15),
+    ("bailingmoe2.block_count", 4, 21),
+    ("bailingmoe2.context_length", 4, 32768),
+    ("bailingmoe2.expert_count", 4, 64),
+    ("bailingmoe2.expert_used_count", 4, 6),
+    ("bailingmoe2.attention.head_count", 4, 32),
+    ("bailingmoe2.attention.head_count_kv", 4, 8),
+    ("bailingmoe2.attention.key_length", 4, 64),
+    ("bailingmoe2.attention.value_length", 4, 64),
+)
+
+# Ordered exactly as the converter wrote blk.1 in the real file (offsets 406,757,888 ->
+# 953,328,896): the three routed stacks are separated by dense weights, so each becomes its
+# own contiguous expert shard rather than one fused block.
+PARAM2_FIXTURE_TENSORS = (
+    ("token_embd.weight", 0),
+    ("blk.0.attn_qkv.weight", 1),
+    ("blk.0.ffn_gate.weight", 2),
+    ("blk.0.ffn_down.weight", 3),
+    ("blk.0.ffn_up.weight", 4),
+    ("blk.1.attn_k_norm.weight", 5),
+    ("blk.1.attn_norm.weight", 6),
+    ("blk.1.attn_output.weight", 7),
+    ("blk.1.attn_q_norm.weight", 8),
+    ("blk.1.attn_qkv.weight", 9),
+    ("blk.1.exp_probs_b.bias", 10),
+    ("blk.1.ffn_down_exps.weight", 11),
+    ("blk.1.ffn_down_shexp.weight", 12),
+    ("blk.1.ffn_gate_exps.weight", 13),
+    ("blk.1.ffn_gate_inp.weight", 14),
+    ("blk.1.ffn_gate_shexp.weight", 15),
+    ("blk.1.ffn_norm.weight", 16),
+    ("blk.1.ffn_up_exps.weight", 17),
+    ("blk.1.ffn_up_shexp.weight", 18),
+    ("output.weight", 19),
+)
+
+
+def _param2_gguf(tmp_path):
+    tensors = [
+        (name, [8, 4], 0, slot * 128, 128) for name, slot in PARAM2_FIXTURE_TENSORS
+    ]
+    return _write_gguf(tmp_path, tensors, metadata_values=PARAM2_METADATA)
+
+
+def test_declared_expert_range_routes_fused_bailingmoe2_experts():
+    expected = ("expert", 1, tuple(range(64)))
+    for suffix in ("ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"):
+        assert _group_key(f"blk.1.{suffix}", "bailingmoe2", 64) == expected, suffix
+
+
+def test_every_measured_bailingmoe2_block_tensor_is_inventoried():
+    for suffix in PARAM2_MEASURED_SUFFIXES:
+        kind = _group_key(f"blk.1.{suffix}", "bailingmoe2", 64)[0]
+        expected = "expert" if suffix.endswith("_exps.weight") else "dense"
+        assert kind == expected, suffix
+    assert len(PARAM2_MEASURED_SUFFIXES) == 17
+
+
+def test_bailingmoe2_shared_experts_are_dense_not_expert():
+    # "shexp" must not trip the fused-expert guard, which matches the substring "exp".
+    for suffix in ("ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight"):
+        assert _group_key(f"blk.1.{suffix}", "bailingmoe2", 64)[0] == "dense", suffix
+
+
+def test_bailingmoe2_routing_only_widens_the_declared_architecture():
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _group_key("blk.1.ffn_gate_exps.weight", "qwen35", 64)
+    with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+        _group_key("blk.1.ffn_gate_exps.weight", "bailingmoe2", None)
+
+
+def test_bailingmoe2_expert_shards_declare_the_full_expert_range():
+    tensors = [
+        TensorInfo(name=name, offset=slot * 128, size=128, elements=32)
+        for name, slot in PARAM2_FIXTURE_TENSORS
+    ]
+    shards = _shard_runs(
+        "param2-17b-a2-4b-cpu",
+        "bailingmoe2",
+        "model",
+        "sha256:" + "c" * 64,
+        tensors,
+        expert_count=64,
+    )
+    experts = [shard for shard in shards if shard.kind == "moe_expert"]
+    assert [shard.metadata["first_tensor"] for shard in experts] == [
+        "blk.1.ffn_down_exps.weight",
+        "blk.1.ffn_gate_exps.weight",
+        "blk.1.ffn_up_exps.weight",
+    ]
+    assert [len(shard.expert_ids) for shard in experts] == [64, 64, 64]
+    assert [shard.layer_start for shard in experts] == [1, 1, 1]
+    assert all(shard.residency == "stream" and shard.evictable for shard in experts)
+
+
+def test_bailingmoe2_kv_profile_comes_from_declared_geometry(tmp_path):
+    path = _param2_gguf(tmp_path)
+    manifest = build_manifest_from_gguf(
+        [path], name="param2-17b-a2-4b-cpu", context_tokens=32768
+    )["models"][0]
+    assert manifest["architecture"] == "bailingmoe2"
+    # 21 blocks x 8 KV heads x (64 + 64) x f16, all four factors read from the header.
+    assert manifest["kv_profile"]["bytes_per_token"] == 21 * 8 * 128 * 2
+    assert manifest["kv_profile"]["context_tokens"] == 32768
+    dense_layers = {
+        shard["layer_start"]
+        for shard in manifest["shards"]
+        if shard["kind"] == "dense_layer" and shard["layer_start"] is not None
+    }
+    assert dense_layers == {0, 1}
+
+
+def test_dense_table_outranks_the_expert_name_guard():
+    # A name listed as dense is a measured declaration; the guard only stops guessed ranges.
+    assert _group_key("blk.1.exp_probs_b.bias", "bailingmoe2", 64) == ("dense", 1, ())
+    # Unlisted expert-looking names still refuse, for a declared and an undeclared arch alike.
+    for architecture in ("bailingmoe2", "qwen35"):
+        with pytest.raises(InventoryError, match="explicit expert-range manifest"):
+            _group_key("blk.1.ffn_hidden_exps.weight", architecture, 64)
 
 
 def test_lazy_per_layer_embedding_is_not_pinned_as_resident(tmp_path):

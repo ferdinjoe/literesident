@@ -187,6 +187,48 @@ def test_openai_stream_waits_for_usage_and_emits_one_completion():
     assert seen["chat_template_kwargs"]["enable_thinking"] is False
 
 
+def test_openai_stream_keeps_the_reasoning_channel_out_of_the_answer():
+    chunks = [
+        {"choices": [{"delta": {"reasoning_content": "Thin"}}]},
+        {"choices": [{"delta": {"reasoning_content": "king"}}]},
+        {"choices": [{"delta": {"content": "Answer"}}]},
+        {"choices": [{"delta": {"reasoning": "legacy field"}, "finish_reason": "stop"}]},
+        {"usage": {"prompt_tokens": 5, "completion_tokens": 3}},
+    ]
+    body = "\n\n".join(f"data: {json.dumps(chunk)}" for chunk in chunks)
+    body += "\n\ndata: [DONE]\n\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    endpoint = OpenAiCompatEndpointSettings(base_url="http://llama.test/v1")
+    backend = OpenAiCompatBackend(endpoint, transport=httpx.MockTransport(handler))
+    events = collect(backend.stream(generation_request()))
+    assert "".join(event.reasoning_text for event in events) == "Thinkinglegacy field"
+    assert "".join(event.text for event in events) == "Answer"
+    assert sum(event.done for event in events) == 1
+
+
+def test_reasoning_counts_as_generated_output_without_backend_usage():
+    chunks = [
+        {"choices": [{"delta": {"reasoning_content": "plan"}}]},
+        {"choices": [{"delta": {"reasoning_content": "check"}}]},
+        {"choices": [{"delta": {"content": "done"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "length"}]},
+    ]
+    body = "\n\n".join(f"data: {json.dumps(chunk)}" for chunk in chunks)
+    body += "\n\ndata: [DONE]\n\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    endpoint = OpenAiCompatEndpointSettings(base_url="http://llama.test/v1")
+    backend = OpenAiCompatBackend(endpoint, transport=httpx.MockTransport(handler))
+    events = collect(backend.stream(generation_request()))
+    assert events[-1].stats is not None
+    assert events[-1].stats.completion_tokens == 3
+
+
 def test_openai_stream_switches_to_idle_timeout_after_first_event():
     seen = {}
     chunk = json.dumps({"choices": [{"delta": {"content": "Hi"}}]})

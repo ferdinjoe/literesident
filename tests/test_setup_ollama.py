@@ -21,6 +21,7 @@ def test_sources_cover_every_registry_model_in_order():
         "nemotron-mini:4b",
         "deepseek-r1:14b",
         "gpt-oss:20b",
+        "param2-17b-a2-4b-cpu",
     ]
     by_name = {spec.name: spec for spec in sources}
     assert by_name["qwen38-27b-cpu"].source == "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"
@@ -28,6 +29,9 @@ def test_sources_cover_every_registry_model_in_order():
     assert not by_name["qwen3.5:4b"].imported_gguf
     assert by_name["qwen4-35b-a3b-cpu"].context_tokens == 32768
     assert by_name["qwen4-35b-a3b-cpu"].cpu_threads == 10
+    assert by_name["param2-17b-a2-4b-cpu"].source == (
+        "hf.co/militresearch/Param2-17B-A2.4B-Thinking-GGUF:Q4_K_M"
+    )
 
 
 def test_select_sources_filters_and_rejects_unknown_names():

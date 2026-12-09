@@ -143,6 +143,9 @@ class GenerationStats(BaseModel):
 
 class StreamEvent(BaseModel):
     text: str = ""
+    #: A model that thinks before answering puts the chain of thought in its own stream field.
+    #: It is carried separately so the answer stays the answer and the reader still sees work.
+    reasoning_text: str = ""
     done: bool = False
     finish_reason: FinishReason | None = None
     stats: GenerationStats | None = None
@@ -150,6 +153,7 @@ class StreamEvent(BaseModel):
 
 class GenerationResult(BaseModel):
     text: str
+    reasoning_text: str = ""
     finish_reason: FinishReason
     stats: GenerationStats
 

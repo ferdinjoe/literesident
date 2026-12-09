@@ -329,3 +329,40 @@ models:
       was unchanged at 19.07 GB and throughput fell from 14.40 to 1.89 tokens/s. Second, the
       pinned llama.cpp build leaves the channel-transition tokens in delta.content even with
       --reasoning off, so scrub_chatml_markers removes them from the answer.
+
+  param2-17b-a2-4b-cpu:
+    role: resident
+    backend: llama_cpp_sharded
+    source: hf.co/militresearch/Param2-17B-A2.4B-Thinking-GGUF:Q4_K_M
+    quantization: Q4_K_M
+    context_tokens: 4096
+    estimated_ram_gb: 14.5
+    estimate_source: configured
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+    max_tokens: 512
+    thinking: true
+    notes: >
+      Param2-17B-A2.4B-Thinking (BharatGen, bailingmoe2 architecture, 17.41B parameters in
+      21 blocks with 64 routed experts and 6 active plus 2 shared experts, and one leading
+      dense block), downloaded on 2026-12-09 as a single 10,543,617,344-byte Q4_K_M file
+      with SHA-256 e84708cc8261f600c8dd8eaadac15395457a12101220e4b3dc364977bb73604a, which
+      matches the vendor's published digest byte for byte. Inventoried through the --gguf
+      route, so the Ollama store is untouched: one resident core plus 141 stream shards,
+      9,701.5 MiB streamed, largest run 210.0 MiB, so the whole stream sits 1,562 MiB
+      inside the 11,264 MiB native window. This is the first MoE profile whose routed
+      experts are leaseable: every per-expert stride is an exact multiple of 4096
+      (2,359,296 or 3,440,640 bytes) and every stack starts at the same 1856-byte page
+      residue, so an isolated expert costs one extra page, 0.17 percent, where gpt-oss
+      costs 2.1 percent. Experts are 95.2 percent of the streamed bytes, which is the
+      opposite split from gpt-oss. KV is 43,008 bytes per token, so the 4,096-token window
+      costs 168 MiB and the model's 32,768 native context would cost 1,344 MiB. Thinking is
+      on because the template opens every answer with a think-tagged reasoning block, and the
+      tag casing is not stable across samples, so the block is reported rather than scrubbed:
+      the marker scrubber strips tags but keeps the prose between them, which would leave the
+      chain of thought inline. Two further template facts are measured from the file rather
+      than taken from the vendor card. The block ends with a literal ChatML start marker, so
+      an answer only stops at the context limit, which is why this profile stays budgeted at
+      4,096 tokens; and eos_token_id 3 names a different marker entirely, so end-of-turn is
+      not signalled by the token id either.

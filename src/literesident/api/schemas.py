@@ -133,6 +133,8 @@ class TokenUsage(BaseModel):
 class ChatMessageResponse(BaseModel):
     role: Literal["assistant"] = "assistant"
     content: str
+    #: Only models that think before they answer fill this; it is never merged into content.
+    reasoning_content: str | None = None
 
 
 class ChatCompletionChoice(BaseModel):
@@ -154,6 +156,7 @@ class ChatCompletionResponse(BaseModel):
 class DeltaMessage(BaseModel):
     role: Literal["assistant"] | None = None
     content: str | None = None
+    reasoning_content: str | None = None
 
 
 class ChatCompletionChunkChoice(BaseModel):

@@ -5,10 +5,12 @@ Events arrive as server-sent events. When the server honours the usage option, t
 object comes in a chunk with an empty ``choices`` list after the chunk that carries
 ``finish_reason``; the completion event is held back until then.
 
-Only ``delta.content`` is treated as answer text. Some servers stream a reasoning phase in
-a non-standard ``delta.reasoning`` field; it is ignored on purpose. Callers must switch
-that phase off through ``no_thinking_extra`` in the endpoint settings, otherwise the model
-thinks first and a short ``max_tokens`` can yield an empty answer.
+Answer text is ``delta.content``; a server that thinks first streams that phase in the
+non-standard ``delta.reasoning_content`` (llama.cpp) or ``delta.reasoning`` field, and it is
+forwarded as ``StreamEvent.reasoning_text`` rather than merged into the answer.  Callers that
+want no thinking phase switch it off through ``no_thinking_extra``, but a model whose template
+always opens a think block cannot be silenced that way and only yields an empty answer if the
+reasoning channel is dropped.
 """
 
 import json
@@ -79,6 +81,7 @@ class _SseStreamParser:
     def __init__(self, server_url: str) -> None:
         self._server_url = server_url
         self.chunks = 0
+        self.reasoning_chunks = 0
         self.prompt_tokens: int | None = None
         self.completion_tokens: int | None = None
         self.backend_tokens_per_second: float | None = None
@@ -107,10 +110,13 @@ class _SseStreamParser:
 
         self._absorb_usage(chunk.get("usage"), chunk.get("timings"))
         text = ""
+        reasoning = ""
         choices = chunk.get("choices") or []
         if choices:
             choice = choices[0] or {}
-            text = (choice.get("delta") or {}).get("content") or ""
+            delta = choice.get("delta") or {}
+            text = delta.get("content") or ""
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
             if choice.get("finish_reason"):
                 reason = str(choice["finish_reason"])
                 self.finish_reason = (
@@ -118,9 +124,13 @@ class _SseStreamParser:
                 )
         if text:
             self.chunks += 1
+        if reasoning:
+            self.reasoning_chunks += 1
         if self.finish_reason is not None and self._usage_seen:
-            return self._completion_event(text)
-        return StreamEvent(text=text) if text else None
+            return self._completion_event(text, reasoning)
+        if not text and not reasoning:
+            return None
+        return StreamEvent(text=text, reasoning_text=reasoning)
 
     def flush(self) -> StreamEvent | None:
         """Call once the stream has ended: emits a completion still waiting for usage."""
@@ -140,11 +150,15 @@ class _SseStreamParser:
             if isinstance(prompt, (int, float)) and prompt > 0:
                 self.prompt_tokens_per_second = float(prompt)
 
-    def _completion_event(self, text: str = "") -> StreamEvent | None:
+    def _completion_event(self, text: str = "", reasoning: str = "") -> StreamEvent | None:
         if self.finish_reason is None or self.done_emitted:
-            return StreamEvent(text=text) if text else None
+            if not text and not reasoning:
+                return None
+            return StreamEvent(text=text, reasoning_text=reasoning)
         self.done_emitted = True
-        return StreamEvent(text=text, done=True, finish_reason=self.finish_reason)
+        return StreamEvent(
+            text=text, reasoning_text=reasoning, done=True, finish_reason=self.finish_reason
+        )
 
 
 class OpenAiCompatBackend:
@@ -257,7 +271,7 @@ class OpenAiCompatBackend:
                                 self.name,
                                 prompt_tokens=parsed.prompt_tokens,
                                 completion_tokens=parsed.completion_tokens,
-                                fallback_completion_tokens=parsed.chunks,
+                                fallback_completion_tokens=parsed.chunks + parsed.reasoning_chunks,
                                 backend_tokens_per_second=parsed.backend_tokens_per_second,
                                 prompt_tokens_per_second=parsed.prompt_tokens_per_second,
                                 started=started,
@@ -278,7 +292,7 @@ class OpenAiCompatBackend:
                 self.name,
                 prompt_tokens=parsed.prompt_tokens,
                 completion_tokens=parsed.completion_tokens,
-                fallback_completion_tokens=parsed.chunks,
+                fallback_completion_tokens=parsed.chunks + parsed.reasoning_chunks,
                 backend_tokens_per_second=parsed.backend_tokens_per_second,
                 prompt_tokens_per_second=parsed.prompt_tokens_per_second,
                 started=started,

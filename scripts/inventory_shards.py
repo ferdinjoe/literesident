@@ -65,6 +65,30 @@ _FIXED_VALUE_FORMATS = {
 }
 
 _DENSE_BLOCK_SUFFIXES = {
+    # Measured from Param2-17B-A2.4B-Thinking-Q4_K_M.gguf (bailingmoe2 arch, 21 blocks,
+    # 64 routed experts + 2 shared experts per block, expert_used_count 6).  The routed
+    # stack is inventoried through _FUSED_EXPERT_SUFFIXES; everything else, including the
+    # fused shared-expert projections, is an ordinary per-layer dense weight.  The
+    # unstacked ffn_gate/up/down triple exists only in block 0, which is the leading dense
+    # layer declared by bailingmoe2.leading_dense_block_count.
+    "bailingmoe2": frozenset(
+        {
+            "attn_k_norm.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q_norm.weight",
+            "attn_qkv.weight",
+            "exp_probs_b.bias",
+            "ffn_down.weight",
+            "ffn_down_shexp.weight",
+            "ffn_gate.weight",
+            "ffn_gate_inp.weight",
+            "ffn_gate_shexp.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
+            "ffn_up_shexp.weight",
+        }
+    ),
     "gemma4": frozenset(
         {
             "attn_k.weight",
@@ -273,6 +297,16 @@ _DERIVED_KV_ARCHITECTURES = frozenset({"llama", "nemotron", "phi3", "qwen2", "qw
 # expert shards when the GGUF itself declares how many experts a layer holds, so the
 # expert range is measured metadata rather than a guessed row count.
 _FUSED_EXPERT_SUFFIXES = {
+    # Each Param2 routed projection is one (2048, 2048, 64) stack, so a whole block's
+    # experts share a single contiguous byte range.  The per-expert stride is a whole
+    # multiple of 4096, unlike gpt-oss.
+    "bailingmoe2": frozenset(
+        {
+            "ffn_down_exps.weight",
+            "ffn_gate_exps.weight",
+            "ffn_up_exps.weight",
+        }
+    ),
     "gpt-oss": frozenset(
         {
             "ffn_down_exps.bias",
@@ -571,25 +605,28 @@ def _group_key(
 ) -> tuple[str, int | None, tuple[int, ...]]:
     folded = name.casefold()
     block = re.fullmatch(r"blk\.(\d+)\.(.+)", name)
+    suffix = block.group(2) if block else None
+    architecture_key = architecture.casefold()
     if block and expert_count and expert_count > 0:
-        expert_suffixes = _FUSED_EXPERT_SUFFIXES.get(architecture.casefold())
-        if expert_suffixes is not None and block.group(2) in expert_suffixes:
+        expert_suffixes = _FUSED_EXPERT_SUFFIXES.get(architecture_key)
+        if expert_suffixes is not None and suffix in expert_suffixes:
             return ("expert", int(block.group(1)), tuple(range(expert_count)))
+    dense_suffixes = _DENSE_BLOCK_SUFFIXES.get(architecture_key) if block else None
+    # Listing a name in the dense table is a measured declaration, so it outranks the
+    # name-pattern guard below, which only exists to stop *guessed* expert ranges.  Param2's
+    # router bias, exp_probs_b.bias, is one value per expert but carries no expert bytes.
+    if dense_suffixes is not None and suffix in dense_suffixes:
+        return ("dense", int(block.group(1)), ())
     if "expert" in folded or re.search(r"(?:^|[._])exps?(?:[._]|$)", folded):
         raise InventoryError(
             f"expert tensor {name!r} requires an explicit expert-range manifest; "
             "fused expert tensors are not guessed"
         )
     if block:
-        layer = int(block.group(1))
-        suffix = block.group(2)
-        allowed = _DENSE_BLOCK_SUFFIXES.get(architecture.casefold())
-        if allowed is None or suffix not in allowed:
-            raise InventoryError(
-                f"unrecognized block tensor {name!r} for architecture {architecture!r}; "
-                "an explicit dense-range or expert-range manifest is required"
-            )
-        return ("dense", layer, ())
+        raise InventoryError(
+            f"unrecognized block tensor {name!r} for architecture {architecture!r}; "
+            "an explicit dense-range or expert-range manifest is required"
+        )
     if name.startswith(("vision.", "v.", "mm.")):
         return ("vision", None, ())
     if name.startswith(("audio.", "a.")):

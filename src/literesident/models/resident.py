@@ -629,10 +629,12 @@ class ResidentModel:
                                 if text:
                                     answer_parts.append(text)
                                     fence_parts.append(text)
-                                    emitted_chars += len(text)
+                                emitted_chars += len(text) + len(event.reasoning_text)
                                 if event.done:
                                     if text:
                                         yield StreamEvent(text=text)
+                                    if event.reasoning_text:
+                                        yield StreamEvent(reasoning_text=event.reasoning_text)
                                     if event.stats is None:
                                         raise RuntimeError(
                                             "backend completion event did not include statistics"
@@ -698,7 +700,7 @@ class ResidentModel:
                         )
                         if not needs_continuation:
                             completion = turn_completion.model_copy(
-                                update={"text": "", "stats": stats}
+                                update={"text": "", "reasoning_text": "", "stats": stats}
                             )
                             break
                         if turn_completion.stats.completion_tokens is None:
@@ -815,6 +817,7 @@ class ResidentModel:
         seed: int | None = None,
     ) -> GenerationResult:
         text: list[str] = []
+        reasoning: list[str] = []
         finish_reason = FinishReason.STOP
         stats: GenerationStats | None = None
         async for event in self.stream(
@@ -831,13 +834,19 @@ class ResidentModel:
             seed=seed,
         ):
             text.append(event.text)
+            reasoning.append(event.reasoning_text)
             if event.finish_reason is not None:
                 finish_reason = event.finish_reason
             if event.stats is not None:
                 stats = event.stats
         if stats is None:
             raise RuntimeError("generation ended without a completion event")
-        return GenerationResult(text="".join(text), finish_reason=finish_reason, stats=stats)
+        return GenerationResult(
+            text="".join(text),
+            reasoning_text="".join(reasoning),
+            finish_reason=finish_reason,
+            stats=stats,
+        )
 
     async def list_models(self) -> list[RemoteModel]:
         backend_name, _ = await self.select_backend()

@@ -216,6 +216,9 @@
     .message-content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; }
     .message-content th, .message-content td { padding: 7px 10px; border: 1px solid var(--border); text-align: left; }
     .message-content hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+    .message-thinking { margin-bottom: 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+    .message-thinking summary { padding: 6px 10px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
+    .message-thinking-body { padding: 0 10px 9px; color: var(--muted); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
     .message.error .message-label { color: var(--danger); }
     .message-error {
       margin-top: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--border));

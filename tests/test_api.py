@@ -420,6 +420,49 @@ def test_streaming_chat_completion_ends_with_done(client):
     assert telemetry.last_record.stats is not None
 
 
+def test_streamed_reasoning_gets_its_own_delta_field(client):
+    test_client, resident, _ = client
+    resident.reasoning = "Thinking hard"
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Hello"}], "stream": True},
+    )
+    assert response.status_code == 200
+    payloads = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: {")
+    ]
+    deltas = [choice["delta"] for payload in payloads for choice in payload["choices"]]
+    assert "".join(delta.get("reasoning_content") or "" for delta in deltas) == "Thinking hard"
+    # The thinking phase never lands in the answer: the two channels stay apart on the wire.
+    assert "".join(delta.get("content") or "" for delta in deltas) == "Hello world"
+    assert all("reasoning_content" not in delta or "content" not in delta for delta in deltas)
+
+
+def test_buffered_response_reports_reasoning_separately(client):
+    test_client, resident, _ = client
+    resident.reasoning = "Thinking hard"
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert response.status_code == 200
+    message = response.json()["choices"][0]["message"]
+    assert message["content"] == "Hello from fake"
+    assert message["reasoning_content"] == "Thinking hard"
+
+
+def test_buffered_response_omits_reasoning_for_a_model_that_does_not_think(client):
+    test_client, _, _ = client
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"].get("reasoning_content") is None
+
+
 def test_token_usage_marks_estimated_counts():
     flag = token_usage(
         GenerationStats(

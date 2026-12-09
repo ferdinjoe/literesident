@@ -87,6 +87,7 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         "mashriram/sarvam-1:latest": 3.0,
         "mistral:7b": 6.0,
         "nemotron-mini:4b": 2.8,
+        "param2-17b-a2-4b-cpu": 14.5,
         "phi4-mini:latest": 4.0,
         "qwen2.5-coder:14b": 12.0,
         "qwen2.5-coder:7b": 6.0,
@@ -105,8 +106,9 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         expected_context = 32768 if name == "qwen4-35b-a3b-cpu" else 4096
         assert spec.context_tokens == expected_context
         assert spec.estimated_ram_gb == ram_gb
-        # DeepSeek-R1-Distill reasons before answering and has no switch to turn that off.
-        assert spec.thinking is (name == "deepseek-r1:14b"), name
+        # DeepSeek-R1-Distill and Param2 open every answer with a reasoning block that the
+        # template cannot be talked out of, so both profiles are marked as thinking models.
+        assert spec.thinking is (name in {"deepseek-r1:14b", "param2-17b-a2-4b-cpu"}), name
     measured = {
         "qwen3.5:4b",
         "qwen38-27b-cpu",

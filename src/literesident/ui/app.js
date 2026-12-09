@@ -373,6 +373,19 @@
       return output.join('').replace(/@@LITECODE(\d+)@@/g, (_, index) => codeBlocks[Number(index)]);
     }
 
+    function thinkingBlock(message) {
+      const details = document.createElement('details');
+      details.className = 'message-thinking';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Thinking';
+      const body = document.createElement('div');
+      body.className = 'message-thinking-body';
+      body.textContent = message.reasoning || '';
+      details.append(summary, body);
+      details.open = !message.content;
+      return details;
+    }
+
     function messageElement(message) {
       const article = document.createElement('article');
       article.className = `message ${message.role}${message.error ? ' error' : ''}`;
@@ -395,7 +408,11 @@
       } else {
         content.innerHTML = renderMarkdown(message.content);
       }
-      body.append(label, content);
+      if (message.role === 'assistant' && message.reasoning) {
+        body.append(label, thinkingBlock(message), content);
+      } else {
+        body.append(label, content);
+      }
       const evidence = message.role === 'assistant' ? citationRow(message) : attachmentRow(message);
       if (evidence) body.append(evidence);
       if (message.error) {
@@ -467,6 +484,16 @@
     function updateStreamingMessage(message) {
       const element = $(`[data-message-id="${message.id}"]`);
       if (!element) return;
+      let thinking = $('.message-thinking', element);
+      if (message.reasoning) {
+        if (!thinking) {
+          thinking = thinkingBlock(message);
+          $('.message-content', element).before(thinking);
+        } else {
+          $('.message-thinking-body', thinking).textContent = message.reasoning;
+          thinking.open = !message.content;
+        }
+      }
       const content = $('.message-content', element);
       content.innerHTML = message.content ? renderMarkdown(message.content) : '<span class="typing"><i></i><i></i><i></i></span>';
       const nearBottom = $('#content').scrollHeight - $('#content').scrollTop - $('#content').clientHeight < 140;
@@ -558,6 +585,12 @@
         if (payload.error) throw new Error(payload.error.message || 'Generation failed');
         const choice = payload.choices?.[0];
         const delta = choice?.delta?.content || '';
+        const thinkingDelta = choice?.delta?.reasoning_content || '';
+        if (thinkingDelta) {
+          assistant.reasoning = `${assistant.reasoning || ''}${thinkingDelta}`;
+          assistant.generated = true;
+          updateStreamingMessage(assistant);
+        }
         if (delta) {
           if (finalPayload) throw new Error('Received answer text after the final completion metadata');
           assistant.content += delta;
@@ -682,7 +715,7 @@
         attachments, knowledgeBaseId,
         knowledgeBaseName: knowledgeBaseId ? knowledgeBaseName(knowledgeBaseId) : null
       };
-      const assistant = { id: makeId(), role: 'assistant', content: '', streaming: true, createdAt: new Date().toISOString() };
+      const assistant = { id: makeId(), role: 'assistant', content: '', reasoning: '', streaming: true, createdAt: new Date().toISOString() };
       chat.messages.push(userMessage, assistant);
       chat.model = state.model;
       $('#prompt').value = '';
@@ -702,7 +735,7 @@
       if (index < 1 || chat.messages[index - 1].role !== 'user') return;
       const prompt = chat.messages[index - 1].content;
       chat.messages.splice(index);
-      const assistant = { id: makeId(), role: 'assistant', content: '', streaming: true, createdAt: new Date().toISOString() };
+      const assistant = { id: makeId(), role: 'assistant', content: '', reasoning: '', streaming: true, createdAt: new Date().toISOString() };
       chat.messages.push(assistant);
       renderMessages();
       await runGeneration(chat, assistant);

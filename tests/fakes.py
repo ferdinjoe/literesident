@@ -63,8 +63,12 @@ class FakeBackend:
         self.loaded = [model for model in self.loaded if model.name != model_name]
 
 
-def completion_events(model: str = "test-model", backend: str = "fake") -> list[StreamEvent]:
-    return [
+def completion_events(
+    model: str = "test-model",
+    backend: str = "fake",
+    reasoning: str = "",
+) -> list[StreamEvent]:
+    events = [
         StreamEvent(text="Hello"),
         StreamEvent(text=" world"),
         StreamEvent(
@@ -82,6 +86,9 @@ def completion_events(model: str = "test-model", backend: str = "fake") -> list[
             ),
         ),
     ]
+    if reasoning:
+        events.insert(0, StreamEvent(reasoning_text=reasoning))
+    return events
 
 
 class FakeResident:
@@ -91,6 +98,7 @@ class FakeResident:
 
     def __init__(self, *, error: Exception | None = None) -> None:
         self.error = error
+        self.reasoning = ""
         self.generate_options: dict[str, Any] = {}
         self.load_options: dict[str, Any] = {}
         self.loaded: list[LoadedModel] = []
@@ -145,6 +153,7 @@ class FakeResident:
             raise self.error
         return GenerationResult(
             text="Hello from fake",
+            reasoning_text=self.reasoning,
             finish_reason=FinishReason.STOP,
             stats=GenerationStats(
                 model=self.configured_model,
@@ -161,7 +170,8 @@ class FakeResident:
         self.generate_options = {"prompt": prompt, **options}
         if self.error is not None:
             raise self.error
-        for event in completion_events(self.configured_model, self.active_backend):
+        events = completion_events(self.configured_model, self.active_backend, self.reasoning)
+        for event in events:
             yield event
 
     async def unload_models(self, model_name: str | None = None) -> list[str]:

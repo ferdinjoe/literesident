@@ -108,6 +108,27 @@ def completion_event(
     )
 
 
+def test_reasoning_streams_ahead_of_the_answer_and_stays_out_of_it(settings, monkeypatch):
+    events = completion_events(backend="ollama", reasoning="Step one. Step two.")
+    backend = FakeBackend("ollama", events=events)
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    result = asyncio.run(resident.generate("Hello", max_tokens=32))
+    assert result.text == "Hello world"
+    assert result.reasoning_text == "Step one. Step two."
+
+    seen = asyncio.run(_collect_stream(resident, "Hello"))
+    streamed = [event.reasoning_text for event in seen if event.reasoning_text]
+    assert streamed == ["Step one. Step two."]
+    assert "".join(event.text for event in seen) == "Hello world"
+
+
+async def _collect_stream(resident, prompt: str) -> list[StreamEvent]:
+    events: list[StreamEvent] = []
+    async for event in resident.stream(prompt, max_tokens=32):
+        events.append(event)
+    return events
+
+
 def test_generate_uses_cpu_settings_and_returns_text(settings, monkeypatch):
     backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
     resident = install_backends(monkeypatch, settings, {"ollama": backend})

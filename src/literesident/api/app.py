@@ -1064,14 +1064,17 @@ def create_app(
                 try:
                     async for event in resident.stream(prompt, **options):
                         backend = event.stats.backend if event.stats else backend
-                        if event.text:
+                        if event.text or event.reasoning_text:
                             chunk = ChatCompletionChunk(
                                 id=completion_id,
                                 created=created,
                                 model=event.stats.model if event.stats else model_name,
                                 choices=[
                                     ChatCompletionChunkChoice(
-                                        delta=DeltaMessage(content=event.text)
+                                        delta=DeltaMessage(
+                                            content=event.text or None,
+                                            reasoning_content=event.reasoning_text or None,
+                                        )
                                     )
                                 ],
                             )
@@ -1147,13 +1150,16 @@ def create_app(
             stats=result.stats,
         )
         _record_usage(request.app.state.usage_ledger, result.stats)
+        message: dict[str, Any] = {"role": "assistant", "content": result.text}
+        if result.reasoning_text:
+            message["reasoning_content"] = result.reasoning_text
         return ChatCompletionResponse(
             id=completion_id,
             created=created,
             model=result.stats.model,
             choices=[
                 ChatCompletionChoice(
-                    message={"role": "assistant", "content": result.text},
+                    message=message,
                     finish_reason=result.finish_reason.value,
                 )
             ],
