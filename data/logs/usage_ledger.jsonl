@@ -61,3 +61,11 @@
 {"timestamp":"2026-12-09T05:10:37.750895Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":214,"output_tokens":224,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-09T05:11:31.617923Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":219,"output_tokens":164,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-09T05:12:10.597092Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":219,"output_tokens":265,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:27:32.235053Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":2612,"output_tokens":141,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:27:44.880693Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":207,"output_tokens":104,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:28:41.606375Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":199,"output_tokens":22,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:30:01.772711Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":213,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:31:24.164385Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":499,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:33:07.120634Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":1761,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:33:35.392028Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":918,"output_tokens":116,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-09T05:38:33.924085Z","day":"2026-12-09","model":"param2-17b-a2-4b-cpu","backend":"llama_cpp_sharded","input_tokens":338,"output_tokens":126,"input_source":"backend","output_source":"backend"}

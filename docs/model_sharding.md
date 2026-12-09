@@ -303,6 +303,60 @@ transition as separate fragments — one marker token per piece, with the templa
 role and the channel, which is exactly what the live stream emitted — and assert that no other
 profile opts in.
 
+## Param2-17B-A2.4B-Thinking import — 2026-12-09
+
+The fourth MoE-shaped artifact on this machine and the sixteenth registered profile, taken from
+`hf.co/militresearch/Param2-17B-A2.4B-Thinking-GGUF` at `Q4_K_M`. It arrived as one
+10,543,617,344-byte file whose SHA-256 is
+`e84708cc8261f600c8dd8eaadac15395457a12101220e4b3dc364977bb73604a` — byte-for-byte the vendor's
+published digest — and it was inventoried through the `--gguf` route, so the Ollama store is
+untouched and the profile registers as its own installed name.
+
+`bailingmoe2` was not in the inventory's architecture tables, so it was measured from the tensor
+list rather than transcribed from a model card: 17.41 B parameters over 21 blocks, 64 routed
+experts with 6 active per token plus 2 shared experts, and one leading dense block before the
+routed stack. The header walk gives 142 ranges, all `measured`: 82 dense-layer and 60
+`moe_expert`, totalling 10,535,280,128 bytes. The runtime split writes 22 files — one resident
+core of 370,823,168 bytes and 21 streamable per-layer sidecars carrying 10,173,939,712 bytes
+(9.475 GiB), which makes this the third-largest stream in the registry behind gpt-oss's 10.68 GiB
+and Qwen4's 10.46 GiB, and it still sits 1,561 MiB inside the shipped 11,264 MiB window.
+
+### The first profile whose experts are actually leaseable
+
+The expert-cache study ruled out leasing on gpt-oss because its fused expert tensor is not
+page-aligned: leasing one expert dragged in a partial 4 KiB page at either end, and a layer's
+non-expert bytes were so large that expert traffic never dominated. Param2 is the opposite on both
+counts, and that is a measured property of the file rather than a hope:
+
+| Property | Param2-17B | gpt-oss-20b |
+| --- | ---: | ---: |
+| Expert bytes as a share of streamed bytes | 95.2 % (9,682,550,784 of 10,173,939,712) | 88.8 % |
+| Per-expert stride | 2,359,296 or 3,440,640 bytes, both exact multiples of 4096 | not page-multiples |
+| Page residue of every expert stack | 1,856 B, the same for every stack | misaligned per tensor |
+| Cost of leasing one isolated expert | 1 extra page, 0.17 % | 2.1 % |
+
+So the byte arithmetic that killed leasing for gpt-oss does not apply here: an expert can be
+resolved inside a leased region with almost no read amplification. That is a statement about the
+file, not about inference. The runtime still leases a whole layer shard, per-expert leasing remains
+unimplemented, and the router trace this machine can produce covers only a few tokens — the
+measured go/no-go in the expert-cache section still stands, and this artifact changes its premise
+without changing its conclusion.
+
+### Chat template behaviour
+
+Two properties had to be measured from the template text because neither is on the model card, and
+both change what the app can promise:
+
+- Every answer opens inside a think-tagged reasoning block, and `enable_thinking false` does not
+  close it — the runtime prefills a literal stub and the model returns about sixty characters of
+  junk. Thinking is therefore profile-locked (below).
+- The block closes with a literal ChatML start marker and `eos_token_id 3` names a different
+  marker entirely, so a reply is never signalled as finished. It stops at the context limit, which
+  is why the profile stays at a 4,096-token window even though the GGUF declares 32,768 native.
+
+KV is 43,008 bytes per token, so the 4,096 window costs 168 MiB and the model's own 32,768 would
+cost 1,344 MiB — affordable on this machine, and still not useful while nothing signals end-of-turn.
+
 ## CPU tuning sweep — 2026-12-07
 
 The registry already plumbs four per-profile knobs (`batch_size`, `ubatch_size`, `batch_threads`,

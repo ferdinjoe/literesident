@@ -974,6 +974,79 @@ def test_registered_coding_model_uses_guarded_cpu_defaults(settings, monkeypatch
     assert request.keep_alive == "30m"
 
 
+def _thinker_spec(**overrides):
+    base = {
+        "role": ModelRole.RESIDENT,
+        "backend": "ollama",
+        "estimated_ram_gb": 6.0,
+        "estimate_source": EstimateSource.CONFIGURED,
+        "thinking": True,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_locked_profile_ignores_a_client_that_turns_thinking_off(settings, monkeypatch):
+    real = psutil.virtual_memory()
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: real._replace(available=24 * BYTES_PER_GB),
+    )
+    backend = FakeBackend(
+        "ollama", events=completion_events(backend="ollama", reasoning="Step one. Step two.")
+    )
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    resident._registry._specs["always-thinks"] = ModelSpec(
+        name="always-thinks",
+        **_thinker_spec(thinking_locked=True, max_tokens=512),
+    )
+    result = asyncio.run(
+        resident.generate("Hello", model="always-thinks", thinking=False, max_tokens=96)
+    )
+    assert backend.requests[0].thinking is True
+    # The measured failure: at a 96-token cap every token went inside the think block, so the
+    # caller got a full chain of thought and an empty answer. The profile budget is a floor.
+    assert backend.requests[0].max_tokens == 512
+    assert result.text == "Hello world"
+    assert result.reasoning_text == "Step one. Step two."
+
+
+def test_locked_profile_keeps_a_budget_larger_than_its_floor(settings, monkeypatch):
+    real = psutil.virtual_memory()
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: real._replace(available=24 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    resident._registry._specs["always-thinks"] = ModelSpec(
+        name="always-thinks",
+        **_thinker_spec(thinking_locked=True, max_tokens=512),
+    )
+    asyncio.run(resident.generate("Hello", model="always-thinks", max_tokens=1024))
+    assert backend.requests[0].max_tokens == 1024
+
+
+def test_unlocked_profile_still_honours_an_explicit_thinking_choice(settings, monkeypatch):
+    real = psutil.virtual_memory()
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: real._replace(available=24 * BYTES_PER_GB),
+    )
+    backend = FakeBackend("ollama", events=completion_events(backend="ollama"))
+    resident = install_backends(monkeypatch, settings, {"ollama": backend})
+    resident._registry._specs["optional-thinker"] = ModelSpec(
+        name="optional-thinker", **_thinker_spec(max_tokens=512)
+    )
+    asyncio.run(
+        resident.generate("Hello", model="optional-thinker", thinking=False, max_tokens=96)
+    )
+    assert backend.requests[0].thinking is False
+    # A model that can be talked out of thinking has no hidden first charge on its budget, so
+    # the caller's short cap stands.
+    assert backend.requests[0].max_tokens == 96
+
+
 def test_unload_models_releases_requested_backend_model(settings, monkeypatch):
     backend = FakeBackend("ollama", loaded=[LoadedModel(name="test-model")])
     resident = install_backends(monkeypatch, settings, {"ollama": backend})

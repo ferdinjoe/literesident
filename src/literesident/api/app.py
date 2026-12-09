@@ -222,6 +222,7 @@ async def _ui_model_entries(
                 installed=is_installed,
                 available=is_installed,
                 loaded=any(same_model_name(name, loaded_name) for loaded_name in loaded_names),
+                thinking_locked=bool(spec.thinking_locked),
             )
         )
     entries.extend(_external_model_entries(settings, providers))

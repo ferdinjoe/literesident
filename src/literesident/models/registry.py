@@ -53,6 +53,9 @@ class ModelSpec(BaseModel):
     top_k: int | None = Field(None, ge=1)
     max_tokens: int | None = Field(None, ge=1)
     thinking: bool | None = None
+    #: True when the model's own chat template opens a reasoning block that no request flag
+    #: can close, so the profile's ``thinking`` wins over whatever a client asks for.
+    thinking_locked: bool = False
     cpu_threads: int | None = Field(None, ge=1)
     batch_size: int | None = Field(None, ge=1)
     ubatch_size: int | None = Field(None, ge=1)

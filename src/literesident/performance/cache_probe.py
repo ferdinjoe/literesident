@@ -147,12 +147,17 @@ def probe_cache(
     samples: int = 4,
     chunk_mib: int = 2,
     threshold_mib_per_s: float = COLD_THRESHOLD_MIB_PER_S,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = time.perf_counter,
     free_ram: Callable[[], float | None] = _free_ram_gb,
 ) -> CacheProbeResult:
     """Time a bounded sequential read of the stream sidecars and classify it.
 
     Synchronous by design; async callers use ``asyncio.to_thread``.
+
+    The clock is ``perf_counter`` rather than ``monotonic`` on purpose: Windows backs
+    ``monotonic`` with ``GetTickCount64`` at a 15.6 ms resolution, and a cached sidecar
+    read finishes in well under one tick, which would leave every warm run — the exact
+    runs this probe exists to separate — labelled with an untimed rate.
     """
     chunk_bytes = max(1, chunk_mib) * MIB
     if manifest_file is None:
@@ -183,10 +188,12 @@ def probe_cache(
             f"sidecars are cached (~{rate:.0f} MiB/s): this run measures the byte path "
             "from RAM, not from the volume"
         )
-    else:
+    elif state is CacheState.COLD:
         notes.append(
             f"sidecars are not cached (~{rate:.0f} MiB/s): the volume is in the read path"
         )
+    else:
+        notes.append("the probe read bytes faster than the clock could time them")
     return CacheProbeResult(
         state=state,
         mib_per_s=rate,

@@ -203,6 +203,9 @@ class UIModelEntry(BaseModel):
     provider: str | None = None
     api_key_env: str | None = None
     reason: str | None = None
+    #: A profile whose chat template always opens a reasoning block cannot be switched out of it,
+    #: so the UI holds the Thinking toggle on instead of offering a choice that changes nothing.
+    thinking_locked: bool = False
 
 
 class ProviderEntry(BaseModel):

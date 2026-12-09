@@ -124,6 +124,17 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         assert registry.get(name).estimate_source == EstimateSource.CONFIGURED
 
 
+def test_profiles_that_cannot_be_talked_out_of_thinking_are_locked():
+    path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(path)
+    locked = {name for name in registry.names() if registry.get(name).thinking_locked}
+    # Both templates open a reasoning block that no request flag closes, and both were measured:
+    # asking them to answer without thinking yields a stub instead of a reply.
+    assert locked == {"deepseek-r1:14b", "param2-17b-a2-4b-cpu"}
+    for name in locked:
+        assert registry.get(name).thinking is True, name
+
+
 def test_registry_records_the_qwen4_thread_and_window_choice():
     path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
     registry = ModelRegistry.load(path)

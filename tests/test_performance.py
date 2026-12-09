@@ -834,6 +834,9 @@ def test_probe_cache_labels_read_only_with_a_measured_rate(tmp_path):
     assert result.files_available == 3
     assert result.state is classify_cache_state(result.mib_per_s)
     assert result.state is not CacheState.UNKNOWN
+    # Windows' time.monotonic ticks every 15.6 ms and a cached read is faster than that, so
+    # the shipped clock has to be one that actually observes the read.
+    assert result.seconds > 0.0
     assert result.probe_bytes_mib == pytest.approx(6.0)
 
 
@@ -847,6 +850,19 @@ def test_probe_cache_reports_unknown_instead_of_guessing(tmp_path):
     result = probe_cache(corrupt, free_ram=lambda: 1.0)
     assert result.state is CacheState.UNKNOWN
     assert any("no readable streamable sidecars" in note for note in result.notes)
+
+
+def test_probe_cache_labels_a_read_the_clock_cannot_time(tmp_path):
+    manifest = _manifest(tmp_path, files=2, size_mib=2)
+    # Windows backs time.monotonic with GetTickCount64 at a 15.6 ms resolution, so a cached
+    # 2 MiB read really can span zero ticks. That must label the run as untimed instead of
+    # formatting a None rate, which is what crashed the first warm paired run.
+    result = probe_cache(manifest, samples=2, chunk_mib=2, clock=_clock([5.0, 5.0]))
+    assert result.bytes_read == 4 * 1024 * 1024
+    assert result.seconds == 0.0
+    assert result.mib_per_s is None
+    assert result.state is CacheState.UNKNOWN
+    assert any("faster than the clock" in note for note in result.notes)
 
 
 def test_probe_spread_reaches_into_the_shard_run():

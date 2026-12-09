@@ -902,6 +902,15 @@ class ResidentModel:
         default_thinking = spec.thinking if spec else None
         if default_thinking is None:
             default_thinking = settings.thinking
+        # A locked profile ignores the caller: its template opens a reasoning block that no
+        # request flag can close, so honouring thinking=false would only yield a stub answer.
+        if thinking is None or (spec is not None and spec.thinking_locked):
+            thinking = default_thinking
+        if spec is not None and spec.thinking_locked and max_tokens is not None:
+            # That block is billed against the same budget, and it goes first: a request capped
+            # below the profile's own budget can end with a full chain of thought and an empty
+            # answer. For a locked profile the profile budget is a floor, not a default.
+            max_tokens = max(max_tokens, default_max_tokens)
         context_tokens = settings.context_tokens
         if spec and not same_model_name(model_name, self.configured_model):
             context_tokens = spec.context_tokens

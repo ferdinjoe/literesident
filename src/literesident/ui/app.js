@@ -533,6 +533,14 @@
       return { attachment_ids: [], knowledge_base_id: null };
     }
 
+    // A profile that always reasons is not a preference the user can switch off: thinking=false
+    // leaves that model with a stub answer, so the profile decides and the settings row only
+    // reports it. Every other model keeps the user's choice.
+    function thinkingForModel() {
+      const entry = state.bootstrap?.models.find(model => model.id === state.model);
+      return entry?.thinking_locked ? true : state.settings.thinking;
+    }
+
     async function streamCompletion(chat, assistant, messages = null) {
       const requestMessages = messages || chat.messages
         .filter(message => message.id !== assistant.id)
@@ -544,7 +552,7 @@
         stream: true,
         max_tokens: state.settings.maxTokens,
         temperature: state.settings.temperature,
-        thinking: state.settings.thinking
+        thinking: thinkingForModel()
       };
       if (evidence.attachment_ids.length) body.attachment_ids = evidence.attachment_ids;
       if (evidence.knowledge_base_id) body.knowledge_base_id = evidence.knowledge_base_id;
@@ -834,6 +842,15 @@
       const models = state.bootstrap?.models || [];
       const selected = models.find(model => model.id === state.model);
       const remoteSelected = Boolean(selected?.remote) || isCloudRef(state.model);
+      const thinking = $('#thinking');
+      if (thinking) {
+        const locked = Boolean(selected?.thinking_locked);
+        thinking.checked = locked ? true : state.settings.thinking;
+        thinking.disabled = locked;
+        thinking.title = locked
+          ? 'This model always thinks before it answers, so the choice is not yours to make'
+          : '';
+      }
       const shards = state.bootstrap?.shards;
       const {
         loading: nativeLoading,

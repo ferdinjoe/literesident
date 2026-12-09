@@ -115,6 +115,16 @@ def test_ui_bootstrap_reports_qwen38_install_state(client):
     assert qwen38["estimated_ram_gb"] == 11.5
 
 
+def test_ui_bootstrap_marks_profiles_that_cannot_silence_thinking(client):
+    test_client, _, _ = client
+    response = test_client.get("/v1/ui/bootstrap")
+    assert response.status_code == 200
+    by_id = {model["id"]: model for model in response.json()["models"]}
+    assert by_id["param2-17b-a2-4b-cpu"]["thinking_locked"] is True
+    assert by_id["deepseek-r1:14b"]["thinking_locked"] is True
+    assert by_id["qwen38-27b-cpu"]["thinking_locked"] is False
+
+
 def test_ui_bootstrap_matches_implicit_latest_alias(client, monkeypatch):
     test_client, resident, _ = client
 

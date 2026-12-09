@@ -287,6 +287,7 @@ models:
     top_k: 20
     max_tokens: 512
     thinking: true
+    thinking_locked: true
     notes: >
       DeepSeek-R1-Distill-Qwen-14B (qwen2 architecture, 14.77B parameters, 48 blocks, 40
       attention heads with 8 KV heads), pulled from the Ollama library on 2026-12-07 as an
@@ -343,6 +344,7 @@ models:
     top_k: 20
     max_tokens: 512
     thinking: true
+    thinking_locked: true
     notes: >
       Param2-17B-A2.4B-Thinking (BharatGen, bailingmoe2 architecture, 17.41B parameters in
       21 blocks with 64 routed experts and 6 active plus 2 shared experts, and one leading
