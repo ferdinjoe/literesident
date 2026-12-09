@@ -337,8 +337,8 @@ models:
     source: hf.co/militresearch/Param2-17B-A2.4B-Thinking-GGUF:Q4_K_M
     quantization: Q4_K_M
     context_tokens: 4096
-    estimated_ram_gb: 14.5
-    estimate_source: configured
+    estimated_ram_gb: 15.1
+    estimate_source: measured
     temperature: 0.6
     top_p: 0.95
     top_k: 20
@@ -351,9 +351,11 @@ models:
       dense block), downloaded on 2026-12-09 as a single 10,543,617,344-byte Q4_K_M file
       with SHA-256 e84708cc8261f600c8dd8eaadac15395457a12101220e4b3dc364977bb73604a, which
       matches the vendor's published digest byte for byte. Inventoried through the --gguf
-      route, so the Ollama store is untouched: one resident core plus 141 stream shards,
-      9,701.5 MiB streamed, largest run 210.0 MiB, so the whole stream sits 1,562 MiB
-      inside the 11,264 MiB native window. This is the first MoE profile whose routed
+      route, so the Ollama store is untouched: the logical inventory holds 142 measured ranges,
+      82 dense-layer plus 60 moe_expert, and the runtime split writes one resident core of
+      370,823,168 bytes with 21 streamable per-layer sidecars carrying 10,173,939,712 bytes
+      (9,702.6 MiB), so the whole stream sits 1,561 MiB inside the 11,264 MiB native window.
+      This is the first MoE profile whose routed
       experts are leaseable: every per-expert stride is an exact multiple of 4096
       (2,359,296 or 3,440,640 bytes) and every stack starts at the same 1856-byte page
       residue, so an isolated expert costs one extra page, 0.17 percent, where gpt-oss
@@ -364,7 +366,17 @@ models:
       tag casing is not stable across samples, so the block is reported rather than scrubbed:
       the marker scrubber strips tags but keeps the prose between them, which would leave the
       chain of thought inline. Two further template facts are measured from the file rather
-      than taken from the vendor card. The block ends with a literal ChatML start marker, so
-      an answer only stops at the context limit, which is why this profile stays budgeted at
-      4,096 tokens; and eos_token_id 3 names a different marker entirely, so end-of-turn is
-      not signalled by the token id either.
+      than taken from the vendor card. The block ends with a literal ChatML start marker, and
+      eos_token_id 3 names a different marker entirely, so nothing in the token id explains how
+      a turn closes. Live behaviour is better than that reading: the verified run ended with a
+      natural stop after 176 of its 512 budgeted tokens, so the model does finish, but it
+      charges the reasoning block against the same budget, which is why the profile's budget is
+      a floor rather than a default. Measured on 2026-12-09 through the native sharded runtime at
+      4,096 context and 16 CPU threads: 21 stream shards mapped, 21 maps, 0 unmaps, 0 evictions,
+      0 failures, 19,980 hits, peak mapped bytes equal to the whole 10,173,939,712-byte stream,
+      peak backend RSS 15.082 GB, reproduced across three measurement passes that day (15.0819 to
+      15.0823), and admission degraded rather than refused because 9,703 MiB of stream plus the
+      2,048 MiB reserve exceeded free RAM. Warm
+      paired A/B over nine matched pairs measured 21.204 plus or minus 0.774 tokens/s at 16
+      threads against 20.396 plus or minus 3.619 at 8, with identical peak working set, so the
+      profile pins no thread count and follows hardware.cpu_threads.

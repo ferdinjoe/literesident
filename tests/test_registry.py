@@ -87,7 +87,7 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         "mashriram/sarvam-1:latest": 3.0,
         "mistral:7b": 6.0,
         "nemotron-mini:4b": 2.8,
-        "param2-17b-a2-4b-cpu": 14.5,
+        "param2-17b-a2-4b-cpu": 15.1,
         "phi4-mini:latest": 4.0,
         "qwen2.5-coder:14b": 12.0,
         "qwen2.5-coder:7b": 6.0,
@@ -117,6 +117,8 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         "nemotron-mini:4b",
         "deepseek-r1:14b",
         "gpt-oss:20b",
+        # Three measurement passes on 2026-12-09 each reported 15.082 GiB of peak backend RSS.
+        "param2-17b-a2-4b-cpu",
     }
     for name in measured:
         assert registry.get(name).estimate_source == EstimateSource.MEASURED

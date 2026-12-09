@@ -350,12 +350,88 @@ both change what the app can promise:
 - Every answer opens inside a think-tagged reasoning block, and `enable_thinking false` does not
   close it — the runtime prefills a literal stub and the model returns about sixty characters of
   junk. Thinking is therefore profile-locked (below).
-- The block closes with a literal ChatML start marker and `eos_token_id 3` names a different
-  marker entirely, so a reply is never signalled as finished. It stops at the context limit, which
-  is why the profile stays at a 4,096-token window even though the GGUF declares 32,768 native.
+- The block closes with a literal ChatML start marker and `eos_token_id 3` names a different marker
+  entirely, so end-of-turn is not signalled by the token id. The run below shows what that costs:
+  the marker path does reach a natural `stop`, but only when the budget leaves room after the
+  reasoning block, which is why the profile stays budgeted at 4,096 context tokens rather than the
+  32,768 the GGUF declares.
 
 KV is 43,008 bytes per token, so the 4,096 window costs 168 MiB and the model's own 32,768 would
-cost 1,344 MiB — affordable on this machine, and still not useful while nothing signals end-of-turn.
+cost 1,344 MiB — affordable on this machine, and still not worth widening while the answer competes
+with the chain of thought for the same token budget.
+
+### Profile-locked thinking, and the budget floor it exposed
+
+`thinking_locked: true` was already the flag that clamps the caller's `thinking` argument up to the
+profile default, so `thinking: false` cannot buy back the junk-stub answer. That flag then had to
+carry a second meaning, because the first paired A/B on this profile returned 18 empty answers in a
+row: `text_chars: 0`, one distinct `text_sha256` across all of them, and `finish_reason: length` in
+every row.
+
+The cause is in `_build_request`. The template bills the reasoning block against the same
+`max_tokens` as the answer, and it emits the block first, so a request capped below the profile
+budget can end with a complete chain of thought and nothing after it — while `emitted_chars` counts
+`event.reasoning_text`, so the service saw 96-192 tokens of output and had no reason to continue.
+For a locked profile the caller cannot be trusted with that budget, so `spec.thinking_locked` now
+makes the profile's `max_tokens` a floor: `max_tokens = max(max_tokens, default_max_tokens)`. An
+unlocked profile still honours an explicit cap, and a locked profile asked for more than its budget
+still gets the larger number.
+
+Proved live at `max_tokens: 96` against the running service: 68 characters of answer ("The two
+rivers that meet at Prayagraj are the Ganges and the Yamuna."), 554 characters of reasoning reported
+on its own channel rather than scrubbed — the marker scrubber strips tags but keeps the prose
+between them, which would have left the chain of thought inline — and `finish_reason: stop` after 176
+of the profile's 512 tokens. `tests/test_resident.py` covers the clamp in both directions.
+
+The UI half of the clamp travels through a second test surface: `tests/test_ui_stream.py` runs
+`app.js` functions in a `vm` context, extracting each one by name, so a helper added to the page but
+not to that extraction list is a `ReferenceError` at request-build time. The 23 stream scenarios each
+then reported zero request bodies rather than the missing function. The list now carries
+`thinkingForModel`, the harness stubs `state.bootstrap.models`, and a `locked_thinking_profile`
+scenario asserts `thinking: true` in the request body while `state.settings.thinking` stays `false`.
+
+### Measured result — 2026-12-09
+
+A cold load through the running service, from the live clamp-proof run above (single request, 202
+prompt tokens, 512-token budget, 16 threads, shipped 11,264 MiB window):
+
+| Load s | TTFT s | Total s | Decode tok/s | Prefill tok/s | Maps / unmaps / evictions / failures | Hits / misses | Peak mapped | Peak backend RSS | Steady RSS | Free RAM before → after |
+| ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
+| 227.48 | 54.70 | 56.00 | 14.51 | 4.86 | 21 / 0 / 0 / 0 | 19,980 / 21 | 10,173,939,712 | 15.08 GiB | 9.95 GiB | 16.97 → 9.49 GB |
+
+Every one of the 21 sidecars mapped exactly once, nothing was evicted or re-read, and the peak mapped
+region equals the whole stream, so the profile is admitted `degraded` for RAM rather than for the
+window: 9,703 MiB of stream plus the 2,048 MiB free-RAM reserve needs 11,751 MiB while only 9,709 MiB
+was free at admission time. That over-commit moved between 2.86 and 4.69 GiB across the paired runs
+below, and it costs re-reads of already-mapped pages under memory pressure, not shard churn — the 18
+measured runs after the cold one re-mapped nothing (0 maps, 0 misses, 0 evictions) while serving
+10,848-21,696 shard hits each.
+
+Thread count was the one knob left to settle. `scripts/benchmark_performance.py --paired` ran t8
+(`cpu_threads: 8`) against t16 (`cpu_threads: 16`, i.e. `hardware.cpu_threads`) over 3 rounds × 3
+prompts × 2 configs, after a discarded warm-up round, every run labelled warm by the cache probe
+(1,194.6-2,518.6 MiB/s sampled before each). Those 18 runs predate the budget clamp, so each one
+answered empty inside a 96/160/192-token reasoning block; the tokens-per-second comparison still
+holds, because it measures the decode path and not which channel the tokens landed in.
+
+| Metric | Pairs | Mean delta (t8−t16) | Median | Stdev | Better in pairs | Ahead |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| decode_tokens_per_second | 9 | −0.808 | +0.077 | 3.519 | 6 / 3 | t16 |
+| prompt_tokens_per_second | 9 | −1.548 | +1.743 | 7.375 | 5 / 4 | t16 |
+| total_latency_s | 9 | +0.580 | +0.158 | 1.820 | 3 / 6 | t16 |
+| peak_working_set_gib | 9 | 0.000 | 0.000 | 0.000 | 0 / 0 | tie |
+
+Per-config means: t8 20.396 ± 3.619 tok/s, t16 21.204 ± 0.774 tok/s. t16 is ahead on every mean, and
+its spread is about a fifth of t8's, because one t8 pair collapsed to 10.945 tok/s while its t16
+partner held 20.956. That single pair is why `Consistent` reads `no`: t8 took 6 of the 9 decode pairs.
+The decision is still t16 — the median delta is 0.4 % of throughput and the peak working set is
+identical to four decimals at 15.0819 GiB — so this profile pins no thread count and follows
+`hardware.cpu_threads`, which is the same conclusion the Qwen4 paired run reached from the other
+direction, and a second datum against the old "fewer threads is faster" pin.
+
+Steady-state cost across those 18 runs: working set 9.998-10.016 GiB, private working set
+7.939-7.957 GiB, peak CPU 49.7-90.3 %, free RAM 7.29-8.90 GB before a run and 7.07-8.89 GB after, so
+generation itself moves the machine by well under a gigabyte once the weights are resident.
 
 ## CPU tuning sweep — 2026-12-07
 

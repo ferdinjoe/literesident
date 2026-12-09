@@ -219,6 +219,15 @@ const scenarios = {
       output_source: 'backend',
     },
   },
+  // A locked-thinking profile wins over the user's toggle: asking for thinking=false on a model
+  // whose template always opens a reasoning block buys a stub answer, so the page sends true.
+  locked_thinking_profile: {
+    parts: [contentEvent('Hello'), finalEvent('stop'), doneEvent],
+    content: 'Hello',
+    finishReason: 'stop',
+    bootstrapModels: [{ id: 'test-model', thinking_locked: true }],
+    expectedThinking: true,
+  },
   valid_stop_fragmented: {
     parts: fragmented,
     content: 'Hello',
@@ -480,6 +489,9 @@ async function main() {
   const state = {
     model: 'test-model',
     settings: { maxTokens: 512, temperature: 0.7, thinking: false },
+    // The picker data the real page carries, narrowed to the one field the request body reads:
+    // a profile listed as thinking_locked decides the flag, every other model obeys the toggle.
+    bootstrap: { models: scenario.bootstrapModels || [{ id: 'test-model' }] },
     controller: null,
     streaming: false,
   };
@@ -495,6 +507,7 @@ async function main() {
       requestSignals.push(options.signal);
       assert.equal(state.streaming, true);
       assert.equal(options.signal, requestSignals[0]);
+      assert.equal(requestBody.thinking, scenario.expectedThinking ?? false);
       if (scenario.evidence) {
         assert.deepEqual(
           requestBody.attachment_ids || [],
@@ -552,6 +565,7 @@ async function main() {
   vm.runInContext([
     extractFunction('hasUnclosedCodeFence'),
     extractFunction('assistantEvidence'),
+    extractFunction('thinkingForModel'),
     extractFunction('mergeGenerationStats'),
     extractFunction('tokenUsageFromStats'),
     extractFunction('tokenUsageFromPayload'),
@@ -620,6 +634,7 @@ main().catch(error => {
     [
         "valid_stop",
         "valid_stop_fragmented",
+        "locked_thinking_profile",
         "estimated_token_counts",
         "server_token_flag",
         "trimmed_history_notice",
