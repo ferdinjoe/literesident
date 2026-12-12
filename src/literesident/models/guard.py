@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Conservative RAM checks performed before a backend is allowed to load a model."""
 
 from dataclasses import dataclass

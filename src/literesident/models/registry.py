@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """The model registry (``config/models.yaml``).
 
 The registry is the RAM guard's source of truth for how much memory a model needs. An

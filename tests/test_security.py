@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Regressions for the security audit: one test per finding, named after the attack.
 
 Each test says what the flaw allowed, so a future "cleanup" that removes a guard fails loudly

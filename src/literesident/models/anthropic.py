@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Backend for the Anthropic Messages API (``POST /v1/messages`` with ``stream: true``).
 
 Anthropic differs from the OpenAI format in three ways this adapter absorbs: the system

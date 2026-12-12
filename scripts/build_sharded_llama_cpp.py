@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Apply the pinned llama.cpp sharding patch and build the CPU-only tools."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Measure a reproducible CPU decode baseline and classify the bottleneck.
 
 Two modes, one artifact shape. The default drives the in-process ``ResidentModel`` and tunes

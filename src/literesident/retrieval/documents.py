@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Deterministic local document extraction, chunking, and safe link fetching."""
 
 from __future__ import annotations

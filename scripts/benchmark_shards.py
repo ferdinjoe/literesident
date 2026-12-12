@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Benchmark five shard strategies with a deterministic synthetic small-model corpus.
 
 No strategy contacts a model backend.  ``--live-small`` is the sole opt-in path that

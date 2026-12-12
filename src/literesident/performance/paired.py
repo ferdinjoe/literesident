@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Alternating A/B benchmarking for tuning that is scoped to the server process.
 
 LiteResident reads a profile's tuning off the live server's command line and restarts the

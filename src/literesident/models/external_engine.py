@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """An opt-in bridge to a third-party inference engine running on this machine.
 
 The engine is a separate program the user installed and, usually, started themselves: Colibri's

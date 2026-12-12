@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Reproducible five-run baseline for CPU decode throughput.
 
 The harness measures what the runtime reports and keeps every unavailable

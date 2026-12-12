@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Deterministic, prompt-free simulation on top of the real shard manager.
 
 The blobs in this module are small deterministic byte files, not GGUF weights and not

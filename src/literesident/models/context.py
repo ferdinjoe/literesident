@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Context-window budgeting.
 
 Ollama and llama.cpp both drop the *oldest* tokens when a prompt overflows the context,

@@ -1,3 +1,6 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # Performance profiling and bounded context (phase one)
 
 LiteResident runs the Qwen3.8-27B Q2_K artifact through native dense-layer

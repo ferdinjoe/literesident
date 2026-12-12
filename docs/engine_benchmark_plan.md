@@ -1,3 +1,6 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # Cross-engine benchmark plan: LiteResident vs Colibri vs Magnitude
 
 Written 2026-12-12. **No model was downloaded, no engine was installed, and no third-party

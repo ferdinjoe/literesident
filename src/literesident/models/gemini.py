@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Backend for Google's Gemini API (``models/{id}:streamGenerateContent?alt=sse``).
 
 Gemini speaks neither the OpenAI nor the Anthropic shape: turns are ``contents`` with the

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """References to cloud models taken from a provider's own catalogue.
 
 A reference is ``@provider:model-id``. The app needs one because a key grants access to

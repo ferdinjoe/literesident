@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """RAM-guarded shard leases, SSD/mmap caching, affinity, and prefetch."""
 
 import asyncio

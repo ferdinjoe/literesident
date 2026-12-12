@@ -1,4 +1,7 @@
 @echo off
+rem  This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+rem  email: ferdinjoe@gmail.com for any enquiry.
+
 rem ==========================================================================
 rem  LiteResident one-line setup for Windows
 rem

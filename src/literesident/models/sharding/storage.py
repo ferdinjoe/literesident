@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Bounded byte reads and read-only mmap access for manifest shard ranges."""
 
 import asyncio

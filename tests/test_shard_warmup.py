@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Tests for the opt-in sequential shard warm-up pass (Task 3).
 
 The pass exists to be measured, so these tests pin the three properties that make measuring it

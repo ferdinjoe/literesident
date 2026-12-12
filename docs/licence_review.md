@@ -1,3 +1,6 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # Licence review: Colibri, Magnitude, the llama.cpp fork, and the registered model artefacts
 
 Written **2026-12-12** (UTC). Read-only review; no installer, package, script or binary from any

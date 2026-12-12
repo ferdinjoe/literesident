@@ -1,3 +1,6 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # Model defaults review: what this laptop has actually measured
 
 Written **2026-12-12** (UTC). Read-only review. **No default is changed by this document, and no file

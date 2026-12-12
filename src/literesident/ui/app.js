@@ -1,3 +1,6 @@
+// This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+// email: ferdinjoe@gmail.com for any enquiry.
+
     const icons = {
       spark: '<svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></svg>',
       plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',

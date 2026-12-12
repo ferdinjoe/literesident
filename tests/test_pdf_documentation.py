@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """The PDF documentation builder must escape, plan, and never fetch or install anything."""
 
 from __future__ import annotations
@@ -23,6 +26,31 @@ def test_model_style_markup_cannot_survive_the_renderer(tmp_path: Path) -> None:
     assert "&lt;script&gt;in a fence&lt;/script&gt;" in body
     assert "<h1>T</h1>" in body
     assert "<pre><code>" in body
+
+
+def test_a_whole_line_html_comment_never_reaches_the_page() -> None:
+    source = (
+        "<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through\n"
+        "     email: ferdinjoe@gmail.com for any enquiry. -->\n\n"
+        "# T\n\nafter\n"
+    )
+    body = pdf.render_markdown(source)
+    assert "Ferdin" not in body
+    assert "-->" not in body
+    assert "<h1>T</h1>" in body
+    assert "<p>after</p>" in body
+
+
+def test_an_unclosed_comment_stays_escaped_text() -> None:
+    filler = "\n".join(f"line {index}" for index in range(pdf._COMMENT_SCAN_LIMIT + 3))
+    body = pdf.render_markdown(f"<!-- never closed\n\n{filler}\n")
+    assert "&lt;!-- never closed" in body
+    assert "<!-- never closed" not in body
+
+
+def test_a_comment_inside_a_fence_stays_literal() -> None:
+    body = pdf.render_markdown("```\n<!-- fenced -->\n```\n")
+    assert "&lt;!-- fenced --&gt;" in body
 
 
 def test_inline_rules_add_only_the_tags_this_file_writes() -> None:
@@ -56,6 +84,8 @@ def test_document_gets_a_cover_and_one_chapter_per_source(tmp_path: Path) -> Non
     assert '<a href="#alpha">Alpha</a>' in document
     assert "generated 2026-12-12" in document
     assert "size: A4" in document
+    assert document.count("Dr. Ferdin Joe John Joseph") == 1, "the cover carries it once"
+    assert "ferdinjoe@gmail.com" in document
 
 
 def test_readme_leads_the_collected_sources(tmp_path: Path) -> None:

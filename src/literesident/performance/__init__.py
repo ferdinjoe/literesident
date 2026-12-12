@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Performance profiling, benchmarking, and bounded-context tuning."""
 
 from literesident.performance.benchmark import (

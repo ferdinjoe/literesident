@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Build a shard manifest from installed Ollama models and local GGUF metadata."""
 
 import argparse

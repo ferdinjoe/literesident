@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Verified, resumable migration of native runtime-shard artifacts between roots.
 
 The artifact set is 109.02 GiB across 15 profiles on a volume measured at 40.7 MiB/s, so a full move

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Window and page-residency checks applied to a native layer-shard load.
 
 Two measured facts shape this module. A shard is a whole transformer layer, so an MoE model

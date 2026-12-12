@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Install Ollama and download every model source listed in config/models.yaml.
 
 Run from the project root after installing the package:

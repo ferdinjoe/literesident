@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Per-generation resource sampling with explicit unavailable measurements.
 
 The sampler records what the operating system actually exposes: per-core CPU

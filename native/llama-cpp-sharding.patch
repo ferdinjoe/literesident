@@ -1,5 +1,8 @@
 # Base commit: 115deee8ecfbbacb1ab8a6137b62aac1f2f0724d
 # Runtime-sharding patch; apply with git apply to a clean pinned checkout.
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
 index 58e771d42180ef92eaa79018d635a33add61ea44..9982eec3d5c38b02c4374d8a9b867eb8117790e2 100644
 --- a/ggml/include/ggml-backend.h

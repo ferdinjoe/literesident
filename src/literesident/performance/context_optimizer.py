@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Bounded active-context construction for the performance path.
 
 External memory (the JSONL transcript) is permanent storage.  The language model

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Backend for any OpenAI-compatible ``/v1`` server, in practice llama.cpp's llama-server.
 
 Uses ``POST /chat/completions`` with ``stream: true`` and ``stream_options.include_usage``.

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Create the LiteResident Ollama model from an installed tag or a local GGUF.
 
 The command is a dry run unless ``--apply`` is supplied. No model is downloaded.

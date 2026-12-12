@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Request guards for a server that lives on loopback but is driven from a browser.
 
 The binding default is ``127.0.0.1``, so the machine is not exposed to the network. That is not

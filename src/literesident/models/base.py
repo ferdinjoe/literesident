@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Backend-agnostic types shared by every inference backend.
 
 A backend turns one :class:`GenerationRequest` into a stream of :class:`StreamEvent`:

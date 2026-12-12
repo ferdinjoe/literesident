@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Plan, and only on request run, a verified migration of runtime-shard artifacts.
 
 Dry run is the default: the command lists files, sizes, destination free space and an estimated copy

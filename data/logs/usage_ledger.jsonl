@@ -88,3 +88,5 @@
 {"timestamp":"2026-12-12T04:13:22.584153Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":3972,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-12T04:14:57.439343Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":4048,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-12T04:16:23.734586Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":4056,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T08:37:20.266853Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":3993,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T08:38:12.029233Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":4069,"output_tokens":512,"input_source":"backend","output_source":"backend"}

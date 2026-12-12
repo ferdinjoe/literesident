@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Build one printable PDF of the repository documentation without adding a dependency.
 
 Dry run is the default: the command prints which Markdown files it collected, the rendered HTML it
@@ -73,6 +76,8 @@ _BLOCKQUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
 _RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 _TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
 _DELIMITER_RE = re.compile(r"^:?-{1,}:?$")
+_COMMENT_RE = re.compile(r"^\s*<!--")
+_COMMENT_SCAN_LIMIT = 12
 
 
 def escape(value: str) -> str:
@@ -126,6 +131,22 @@ def render_markdown(source: str) -> str:
             index += 1
             output.append(f"<pre><code>{escape(chr(10).join(body))}</code></pre>")
             continue
+
+        if _COMMENT_RE.match(line):
+            # The watermark lives in the Markdown source only, never on a rendered page.
+            # An answer that opens a comment and never closes it stays escaped text.
+            close_list()
+            end = next(
+                (
+                    offset
+                    for offset in range(index, min(index + _COMMENT_SCAN_LIMIT, len(lines)))
+                    if lines[offset].rstrip().endswith("-->")
+                ),
+                None,
+            )
+            if end is not None:
+                index = end + 1
+                continue
 
         heading = _HEADING_RE.match(line)
         if heading:
@@ -241,6 +262,8 @@ def render_document(paths: list[Path], *, title: str, generated_on: str) -> str:
         f'<section class="cover"><h1>{escape(title)}</h1>'
         f'<p class="sub">{len(paths)} chapters, generated {escape(generated_on)} from the '
         "repository documentation. Nothing here is fetched from a network.</p>"
+        '<p class="sub">This project is developed by Dr. Ferdin Joe John Joseph. '
+        "Contact him through email: ferdinjoe@gmail.com for any enquiry.</p>"
         f'<h2>Contents</h2><ul class="contents">{entries}</ul></section>'
     )
     return (

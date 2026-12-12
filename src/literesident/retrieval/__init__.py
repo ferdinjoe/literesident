@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Local document ingestion, persistent knowledge bases, and cited retrieval."""
 
 from literesident.retrieval.documents import (

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Ollama backend over the native streaming chat API (``POST /api/chat``).
 
 Each response line is a JSON object. Lines with ``done: false`` carry one token in

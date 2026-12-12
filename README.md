@@ -1,8 +1,14 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # LiteResident
 
 For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [LinkedIn](https://www.linkedin.com/in/ferdinjoe/) · Email: ferdinjoe@gmail.com
 
-LiteResident is a local-first, CPU-only inference service for Windows, and Windows is the only place it has been run and measured. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine. [`setup_all.bat --apply`](#one-command-for-the-whole-setup) installs Ollama, fetches the registered models, builds the runtime and opens the chat from one command; that section also lists the dry run and every flag. [Installing on Linux and cloud servers](#installing-on-linux-and-cloud-servers) covers the parts of the service that run there unchanged and the native runtime that does not.
+> This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+> email: ferdinjoe@gmail.com for any enquiry.
+
+LiteResident is a local-first, CPU-only inference service for Windows, and Windows is the only place it has been run and measured. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine. [`setup_all.bat --apply`](#one-command-for-the-whole-setup) installs Ollama, fetches the registered models, builds the runtime and opens the chat from one command; that section also lists the dry run and every flag. [Installing on Linux and cloud servers](#installing-on-linux-and-cloud-servers) covers the parts of the service that run there unchanged and the native runtime that does not. Every file in the tree opens with [the authorship watermark](#the-authorship-watermark), and the suite refuses a new one that does not.
 
 ## Table of contents
 
@@ -64,6 +70,7 @@ LiteResident is a local-first, CPU-only inference service for Windows, and Windo
 - [Shard inventory and simulation](#shard-inventory-and-simulation)
 - [RAM safety and telemetry](#ram-safety-and-telemetry)
 - [Security hardening](#security-hardening)
+- [The authorship watermark](#the-authorship-watermark)
 - [Connecting a model — sample code](#connecting-a-model--sample-code)
 - [Assumptions and limits](#assumptions-and-limits)
 - [Model references](#model-references)
@@ -311,7 +318,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Verification
 
-- **955 passed, 1 skipped in 157.34 s** offline by default, with Ruff clean across `src`, `tests`, `scripts`, and `examples`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off. The 2026-12-12 cross-engine work added 37: 13 benchmark-harness tests that mock an OpenAI-compatible endpoint, and 24 opt-in external-engine tests that prove a named engine never joins the local rotation, never inherits the RAM guard's provider exemption, and is refused rather than rerouted when disabled. Twenty-four more landed on the expert-cache simulator with its `lru_hotset` policy and `--lookahead` ceilings, taking that file from 50 tests to 74. The PDF export added 14 more: 12 in [tests/test_pdf_documentation.py](tests/test_pdf_documentation.py) over the deterministic Markdown renderer, the dry-run plan and the browser lookup, and 2 browser scenarios in [tests/test_ui_stream.py](tests/test_ui_stream.py) that drive the print document through a Node `vm` harness to prove model output is escaped and that a still-streaming answer is never exported. Two external-engine tests also stopped depending on how much RAM happened to be free on the machine running them, so the suite is green with a model loaded and with none. One launcher test pins the venv console script per platform, because the Linux commands in this README print that path. Seventeen more cover the one-line setup: 14 in [tests/test_setup_batch.py](tests/test_setup_batch.py) prove the batch keeps the CRLF endings cmd.exe needs, never invokes an interpreter it found on `PATH`, drives only scripts that exist, pins the commit the builder demands, and installs nothing until `--apply`; and 3 in [tests/test_readme_toc.py](tests/test_readme_toc.py) prove every heading is linked exactly once in the table of contents, which caught a 2026-12-09 link whose anchor did not match the heading it named.
+- **976 passed, 1 skipped in 163.49 s** offline by default, with Ruff clean across `src`, `tests`, `scripts`, and `examples`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off. The 2026-12-12 cross-engine work added 37: 13 benchmark-harness tests that mock an OpenAI-compatible endpoint, and 24 opt-in external-engine tests that prove a named engine never joins the local rotation, never inherits the RAM guard's provider exemption, and is refused rather than rerouted when disabled. Twenty-four more landed on the expert-cache simulator with its `lru_hotset` policy and `--lookahead` ceilings, taking that file from 50 tests to 74. The PDF export added 14 more: 12 in [tests/test_pdf_documentation.py](tests/test_pdf_documentation.py) over the deterministic Markdown renderer, the dry-run plan and the browser lookup, and 2 browser scenarios in [tests/test_ui_stream.py](tests/test_ui_stream.py) that drive the print document through a Node `vm` harness to prove model output is escaped and that a still-streaming answer is never exported. Two external-engine tests also stopped depending on how much RAM happened to be free on the machine running them, so the suite is green with a model loaded and with none. One launcher test pins the venv console script per platform, because the Linux commands in this README print that path. Seventeen more cover the one-line setup: 14 in [tests/test_setup_batch.py](tests/test_setup_batch.py) prove the batch keeps the CRLF endings cmd.exe needs, never invokes an interpreter it found on `PATH`, drives only scripts that exist, pins the commit the builder demands, and installs nothing until `--apply`; and 3 in [tests/test_readme_toc.py](tests/test_readme_toc.py) prove every heading is linked exactly once in the table of contents, which caught a 2026-12-09 link whose anchor did not match the heading it named. Fifteen more turn that watermark into a standing rule instead of a one-time edit: [tests/test_watermark.py](tests/test_watermark.py) now holds 18 tests over [scripts/apply_watermark.py](scripts/apply_watermark.py), which walks the whole tree rather than a curated folder list, stamps one file of each comment shape into a temporary tree, proves a lone LF cannot slip into the CRLF batch file or a byte-order mark be dropped, reports an unmapped or exempt type instead of writing it, plans by default, and pins both the [AGENTS.md](AGENTS.md) rule and the `.githooks/pre-commit` check that enforces it. Three in [tests/test_pdf_documentation.py](tests/test_pdf_documentation.py) prove a whole-line HTML comment never reaches a rendered page while an unclosed one stays escaped text.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -361,6 +368,7 @@ flowchart LR
 ```text
 literesident/
 ├── README.md
+├── AGENTS.md
 ├── pyproject.toml
 ├── MANIFEST.in
 ├── requirements.txt
@@ -368,6 +376,8 @@ literesident/
 ├── .gitignore
 ├── .gitattributes
 ├── setup_all.bat
+├── .githooks/
+│   └── pre-commit
 ├── config/
 │   ├── settings.yaml
 │   ├── models.yaml
@@ -412,6 +422,7 @@ literesident/
 │   ├── benchmark.py
 │   ├── benchmark_performance.py
 │   ├── benchmark_shards.py
+│   ├── apply_watermark.py
 │   └── launch_chat.py
 └── tests/
 ```
@@ -1092,7 +1103,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **955 passed, 1 skipped in 157.34 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 13 cross-engine benchmark tests that mock an OpenAI-compatible endpoint and prove the cold/warm filter and the alternating order, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 51 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, build the per-answer print document through the same escaping renderer, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, 12 PDF-documentation tests over the local Markdown renderer, the dry-run plan and the installed-browser lookup across Windows, Linux and macOS paths, one launcher test that the venv console script a documented command prints is the one this platform writes, 14 setup-batch tests that hold `setup_all.bat` to CRLF line endings, interpreter resolution before invocation, existing script references, the pinned builder commit, a plan-by-default runner and the absence of any delete verb, and 3 contents tests that link every README heading exactly once, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 74 expert-cache-simulator tests — 50 of those from 2026-12-08, with 24 more for the `lru_hotset` pin policy and the `--lookahead` ceilings — plus 24 external-engine tests that keep a named engine out of the local rotation, charge it the RAM guard the native path pays, and refuse a profile whose engine is disabled instead of silently rerouting it. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `tests`, `scripts`, and `examples`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **976 passed, 1 skipped in 163.49 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 13 cross-engine benchmark tests that mock an OpenAI-compatible endpoint and prove the cold/warm filter and the alternating order, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 51 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, build the per-answer print document through the same escaping renderer, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, 12 PDF-documentation tests over the local Markdown renderer, the dry-run plan and the installed-browser lookup across Windows, Linux and macOS paths, one launcher test that the venv console script a documented command prints is the one this platform writes, 14 setup-batch tests that hold `setup_all.bat` to CRLF line endings, interpreter resolution before invocation, existing script references, the pinned builder commit, a plan-by-default runner and the absence of any delete verb, and 3 contents tests that link every README heading exactly once, 18 watermark tests that walk the whole tree for the attribution comment, stamp each comment shape into a temporary tree, keep the comment out of the Jinja chat templates, and hold the stamping tool to a plan-by-default run, and 3 renderer tests that keep a whole-line HTML comment off the page but an unclosed one escaped, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 74 expert-cache-simulator tests — 50 of those from 2026-12-08, with 24 more for the `lru_hotset` pin policy and the `--lookahead` ceilings — plus 24 external-engine tests that keep a named engine out of the local rotation, charge it the RAM guard the native path pays, and refuse a profile whose engine is disabled instead of silently rerouting it. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `tests`, `scripts`, and `examples`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"
@@ -1290,6 +1301,49 @@ Keys stay in `.env` (or the process environment), are held in a Pydantic `Privat
 never serialised into a settings dump, health response, log line, or error message. Inbound
 material is defanged before it reaches the model or the page. Nothing here is optional or
 flag-gated; a browser tab cannot generate a completion.
+
+## The authorship watermark
+
+Every file in this repository opens with the same two lines, written in the comment syntax that
+file type uses:
+
+```text
+This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+email: ferdinjoe@gmail.com for any enquiry.
+```
+
+It is a standing rule, not a one-time edit. [`scripts/apply_watermark.py`](scripts/apply_watermark.py)
+holds the rule and stamps it, and it plans before it writes:
+
+```powershell
+.venv\Scripts\python.exe scripts\apply_watermark.py            # print the plan, change nothing
+.venv\Scripts\python.exe scripts\apply_watermark.py --apply    # stamp what is missing
+.venv\Scripts\python.exe scripts\apply_watermark.py --check    # exit 1 if anything lacks it
+```
+
+[tests/test_watermark.py](tests/test_watermark.py) walks the whole tree — not a curated list of
+folders — and fails on any file that neither carries the comment nor falls on the exemption list
+inside the tool, so a new file added without it cannot be committed unnoticed. A file type the tool
+has no comment syntax for is reported as `unmapped` rather than force-stamped, because guessing the
+token of an unknown format corrupts it. The same sentence sits on the PDF cover, where
+[`scripts/build_pdf_documentation.py`](scripts/build_pdf_documentation.py) also drops whole-line
+HTML comments so the source form of the watermark never prints as text on a page.
+
+Three places stay free of it on purpose, and the suite pins that too. `src/literesident/chat_templates/`
+is tokenised and sent to the model verbatim, so an attribution line there would be prompt text.
+JSON, JSONL, CSV and log files have no comment syntax at all. `data/` and `native/bin/` hold
+downloaded models, shard sidecars and third-party binaries, where rewriting a byte invalidates a
+checksum or ships code that is not this project's to claim.
+
+`.githooks/pre-commit` runs `--check` on every commit. Git does not read that folder until you point
+it there, once per clone, and that line is yours to run:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+[AGENTS.md](AGENTS.md) carries the same rule for anyone — person or agent — working in the tree, so
+new files are written with the watermark instead of needing a pass afterwards.
 
 ## Connecting a model — sample code
 

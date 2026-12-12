@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Inference backends, the model registry, RAM guard, and resident core."""
 
 from literesident.models.base import (

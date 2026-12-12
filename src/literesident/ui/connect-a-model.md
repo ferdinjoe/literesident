@@ -1,3 +1,6 @@
+<!-- This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+     email: ferdinjoe@gmail.com for any enquiry. -->
+
 # Connect a model
 
 Every model this app can talk to reaches it through the same four layers. Learn the layers once

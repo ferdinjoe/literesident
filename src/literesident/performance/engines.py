@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Run one fixed prompt set against any OpenAI-compatible CPU engine, from the same harness.
 
 Every number LiteResident has published so far was produced by driving ``ResidentModel``

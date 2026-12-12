@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Rolling external memory and bounded long-generation contracts."""
 
 from literesident.memory.rolling_memory import (

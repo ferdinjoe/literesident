@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Configuration loading.
 
 All tunables live in ``config/settings.yaml`` and are validated by the pydantic models

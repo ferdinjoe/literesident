@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Offline tests for the opt-in external-engine path.
 
 Nothing here installs, downloads or starts a real program: the engine's HTTP server is a mock

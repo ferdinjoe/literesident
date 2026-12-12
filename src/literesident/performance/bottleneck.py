@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Evidence-based bottleneck classification for CPU-only decoding."""
 
 from enum import StrEnum

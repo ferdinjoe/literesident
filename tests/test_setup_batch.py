@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Guarantees the one-line Windows setup batch stays runnable and non-destructive.
 
 cmd.exe cannot be driven from the offline test suite, so these tests check the file

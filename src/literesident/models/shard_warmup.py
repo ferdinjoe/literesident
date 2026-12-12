@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Sequential post-load warming of runtime shard sidecars.
 
 The pass exists to be measured, not to be believed. Reading the whole artifact before the load was

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Windows processor-performance counter used as clock evidence.
 
 psutil reports the same nominal clock for every sample on this platform, so a

@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Tests for the offline expert-cache model.
 
 The simulator is the evidence behind the leasing go/no-go, so these tests pin the parts a

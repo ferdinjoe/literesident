@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Append-only token-usage ledger with rolling period summaries.
 
 Every completed generation appends one JSON line with the prompt and output token

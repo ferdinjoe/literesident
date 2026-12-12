@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Versioned shard manifests and fail-closed KV-cache profiles."""
 
 from pathlib import Path

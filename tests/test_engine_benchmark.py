@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """The cross-engine benchmark harness: endpoint adapter, cache label, interleaved pairing.
 
 These tests never open a socket, load a model or start a process. The HTTP layer is a mocked

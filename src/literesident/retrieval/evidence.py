@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Build bounded, source-cited prompt evidence from retrieved local chunks."""
 
 from __future__ import annotations

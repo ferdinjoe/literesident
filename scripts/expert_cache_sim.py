@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Replay MoE router traces against byte-budgeted expert caches and predict what leasing is worth.
 
 This is an offline model of a mechanism that does not exist yet: expert-range leasing, where the

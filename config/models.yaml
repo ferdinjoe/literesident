@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 # Model registry: the RAM guard's source of truth for how much memory a model needs.
 #
 # estimated_ram_gb is the projected resident size on CPU at context_tokens, i.e.

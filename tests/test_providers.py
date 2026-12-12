@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Offline tests for the cloud-provider adapters. Every request goes through a mock transport."""
 
 import asyncio

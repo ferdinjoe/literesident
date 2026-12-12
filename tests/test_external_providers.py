@@ -1,3 +1,6 @@
+# This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
+# email: ferdinjoe@gmail.com for any enquiry.
+
 """Connecting a vendor the user's own account reaches, from the API surface down to the file.
 
 The rule these tests exist to protect: a key pasted into the Connect panel is held by this
