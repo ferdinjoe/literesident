@@ -864,7 +864,9 @@
       $('#modelLabel').textContent = selected?.label
         || (isCloudRef(state.model) ? cloudLabel(state.model)
           : state.model ? `Model: ${state.model}` : 'Loading model');
-      $('#modelBadge').textContent = remoteSelected ? 'Cloud' : selected?.role === 'deep' ? 'Deep' : 'CPU';
+      $('#modelBadge').textContent = remoteSelected ? 'Cloud'
+        : selected?.external_engine ? 'External'
+        : selected?.role === 'deep' ? 'Deep' : 'CPU';
       // Every local profile runs on CPU through the sharded runtime, so the badge follows the
       // selection rather than one hard-coded display name.
       $('#modelBadge').hidden = !selected && !remoteSelected;
@@ -895,7 +897,8 @@
             ? 'Warming…'
             : model.loaded ? (nativeActive ? 'Loaded · shards active' : 'Loaded') : model.available ? 'Ready · CPU' : 'Not installed';
         const detail = document.createElement('small');
-        const runtime = model.backend === 'llama_cpp_sharded'
+        const external = model.external_engine ? `External engine (${model.external_engine}) · ` : '';
+        const runtime = model.backend === 'llama_cpp_sharded' && !external
           ? (modelWarming && warmupLabel ? `${warmupLabel} · `
             : !model.available ? 'Native layer shards not installed · '
             : model.loaded && nativeActive ? 'Native shards active · ' : 'Native layer shards · ')
@@ -905,7 +908,7 @@
         // colour. Only the loaded profile has one: it comes from the artifact's own metadata.
         const admission = admissionLabel && model.id === shards.active_model
           ? `${admissionLabel} · ` : '';
-        detail.textContent = `${runtime}${admission}CPU only · ${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
+        detail.textContent = `${runtime}${external}${admission}CPU only · ${model.quantization || 'Local model'}${context}${model.estimated_ram_gb ? ` · ~${model.estimated_ram_gb} GB` : ''}`;
         option.append(name, status, detail);
         option.addEventListener('click', () => {
           if (!model.available) {

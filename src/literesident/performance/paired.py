@@ -115,6 +115,20 @@ def _extract_working_set(run: BenchmarkRun) -> float | None:
     return run.shard.peak_working_set_bytes / BYTES_PER_GB
 
 
+def _extract_peak_rss(run: BenchmarkRun) -> float | None:
+    """The process-tree peak the sampler and the runtime each reported, whichever is larger.
+
+    A foreign engine has no shard window to report, so RSS is the only RAM figure that exists for
+    it; a native run reports both, and the two are independent samples of the same quantity.
+    """
+    values = [
+        value
+        for value in (run.stats.peak_backend_rss_gb, run.sampler.peak_backend_rss_gb)
+        if value is not None
+    ]
+    return max(values) if values else None
+
+
 def _extract_decode(run: BenchmarkRun) -> float | None:
     return run.decode_tokens_per_second
 
@@ -138,6 +152,7 @@ PAIRED_METRICS: dict[str, tuple[Callable[[BenchmarkRun], float | None], bool]] =
     "time_to_first_token_s": (_extract_ttft, False),
     "total_latency_s": (_extract_latency, False),
     "peak_working_set_gib": (_extract_working_set, False),
+    "peak_backend_rss_gib": (_extract_peak_rss, False),
 }
 
 
@@ -204,44 +219,49 @@ def paired_difference(
     nothing about the config.
     """
     reference, comparison = labels[0], labels[1]
-    by_key: dict[tuple[str, int, str], dict[str, BenchmarkRun]] = {}
+    by_round: dict[tuple[str, int], dict[str, dict[str, BenchmarkRun]]] = {}
     skipped = 0
     reasons: set[str] = set()
     for run in runs:
         if run.config_label not in (reference, comparison):
             continue
-        value = extract(run)
-        if value is None:
+        if extract(run) is None:
             skipped += 1
             reasons.add(f"a {run.config_label} run reported no {metric}")
             continue
         state = str(run.cache_state or "unlabelled")
-        key = (run.prompt_name, run.repeat, state)
-        by_key.setdefault(key, {})[run.config_label] = run
+        by_round.setdefault((run.prompt_name, run.repeat), {}).setdefault(
+            run.config_label, {}
+        )[state] = run
     rows: list[PairedPair] = []
-    for (prompt_name, round_index, state), picks in sorted(by_key.items()):
-        first = picks.get(reference)
-        second = picks.get(comparison)
-        if first is None or second is None:
-            skipped += 1
-            missing = comparison if second is None else reference
-            reasons.add(f"{prompt_name} round {round_index} has no {missing} run")
-            continue
-        left = extract(first)
-        right = extract(second)
-        if left is None or right is None:
-            skipped += 1
-            reasons.add(f"{prompt_name} round {round_index} is missing {metric}")
-            continue
-        rows.append(
-            PairedPair(
-                prompt_name=prompt_name,
-                round_index=round_index,
-                cache_state=None if state == "unlabelled" else state,
-                values={reference: left, comparison: right},
-                delta=left - right,
+    for (prompt_name, round_index), per_label in sorted(by_round.items()):
+        picked = {
+            reference: per_label.get(reference, {}),
+            comparison: per_label.get(comparison, {}),
+        }
+        shared = sorted(set(picked[reference]) & set(picked[comparison]))
+        for state in shared:
+            left = extract(picked[reference][state])
+            right = extract(picked[comparison][state])
+            rows.append(
+                PairedPair(
+                    prompt_name=prompt_name,
+                    round_index=round_index,
+                    cache_state=None if state == "unlabelled" else state,
+                    values={reference: left, comparison: right},
+                    delta=left - right,
+                )
             )
-        )
+        for label, other in ((reference, comparison), (comparison, reference)):
+            for state in sorted(set(picked[label]) - set(picked[other])):
+                skipped += 1
+                if picked[other]:
+                    reasons.add(
+                        f"{prompt_name} round {round_index} has no {other} run "
+                        f"in the {state} cache state"
+                    )
+                else:
+                    reasons.add(f"{prompt_name} round {round_index} has no {other} run")
     deltas = tuple(row.delta for row in rows)
     mean = statistics.mean(deltas) if deltas else None
     # A win is counted in the metric's own direction, so the pair tally and ``better`` name the
@@ -319,6 +339,8 @@ class PairedReport(BaseModel):
         path.parent.mkdir(parents=True, exist_ok=True)
         fields = [
             "config_label",
+            "run_backend",
+            "run_model",
             "prompt_name",
             "round",
             "cache_state",
@@ -347,6 +369,8 @@ class PairedReport(BaseModel):
                 writer.writerow(
                     {
                         "config_label": run.config_label,
+                        "run_backend": run.stats.backend,
+                        "run_model": run.stats.model,
                         "prompt_name": run.prompt_name,
                         "round": run.repeat,
                         "cache_state": run.cache_state,
@@ -424,25 +448,34 @@ class PairedReport(BaseModel):
         if not self.differences:
             lines.append("- No comparable pairs were measured.")
         else:
+            # A cross-engine run compares every unordered pair, so each row names its own two
+            # labels; a two-config A/B has one pair and keeps the compact header.
+            many_pairs = len({(item.reference, item.comparison) for item in self.differences}) > 1
+            header_pair = (
+                "per row" if many_pairs else f"{self.configs[0].label}/{self.configs[1].label}"
+            )
             lines.extend(
                 [
                     "| Metric | Pairs | Mean delta | Median | Stdev | Spread | Better "
-                    f"in pairs ({self.configs[0].label}/{self.configs[1].label}) "
+                    f"in pairs ({header_pair}) "
                     "| Consistent | Ahead |",
                     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
                 ]
             )
             for item in self.differences:
+                wins = f"{item.reference_wins}/{item.comparison_wins}"
+                if many_pairs:
+                    wins = f"{item.reference} vs {item.comparison}: {wins}"
                 lines.append(
                     f"| {item.metric} | {item.pairs} | {_fmt(item.mean_delta, 3)} | "
                     f"{_fmt(item.median_delta, 3)} | {_fmt(item.stdev_delta, 3)} | "
-                    f"{_fmt(item.spread, 3)} | {item.reference_wins}/{item.comparison_wins} | "
+                    f"{_fmt(item.spread, 3)} | {wins} | "
                     f"{'yes' if item.consistent else 'no'} | {item.better or 'tie'} |"
                 )
             lines.append("")
             lines.append(
-                f"- Delta sign is always `{self.configs[0].label}` minus "
-                f"`{self.configs[1].label}`; a pair whose two runs carried different cache "
+                "- Delta sign is each row's `reference` minus its `comparison`, which the "
+                "`Better in pairs` column names; a pair whose two runs carried different cache "
                 "labels is dropped, not averaged."
             )
             lines.append(
@@ -463,6 +496,7 @@ class PairedReport(BaseModel):
                 f"± {_fmt(item.decode_tokens_per_second_stdev, 3)} tok/s, "
                 f"prefill {_fmt(item.prompt_tokens_per_second_mean, 1)} tok/s, "
                 f"TTFT {_fmt(item.time_to_first_token_s_mean, 2)} s, "
+                f"peak RSS {_fmt(item.peak_backend_rss_gb_max, 2)} GiB, "
                 f"runs {item.runs}, states {', '.join(item.cache_states) or 'unlabelled'}"
             )
         lines.extend(["", "## Per-round pairs", ""])

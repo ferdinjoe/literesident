@@ -47,7 +47,14 @@ from literesident.api.schemas import (
     token_usage,
     usage_from_stats,
 )
-from literesident.config import BYTES_PER_GB, ConfigError, Settings, load_settings
+from literesident.config import (
+    BYTES_PER_GB,
+    ConfigError,
+    Settings,
+    external_engine_key,
+    is_external_backend,
+    load_settings,
+)
 from literesident.models import (
     BackendError,
     ChatMessage,
@@ -59,6 +66,7 @@ from literesident.models import (
 )
 from literesident.models.cloud import cloud_ref, parse_cloud_ref
 from literesident.models.context import estimate_tokens
+from literesident.models.external_engine import EXTERNAL_RUNTIME_NOTE
 from literesident.models.registry import ModelRegistry, RegistryError, same_model_name
 from literesident.models.sharding import (
     ByteShardStorage,
@@ -96,14 +104,17 @@ def _metadata(
     sources: list[dict[str, Any]] | None = None,
     trimmed: int = 0,
 ) -> dict[str, Any]:
+    active = backend or (stats.backend if stats else None)
     metadata: dict[str, Any] = {
-        "backend": backend or (stats.backend if stats else None),
+        "backend": active,
         "cache_hit": False,
         "verification": "not_run",
         "tokens": token_usage(stats).model_dump(mode="json") if stats else None,
         "stats": stats.model_dump(mode="json", exclude_none=True) if stats else None,
         "sources": sources or [],
     }
+    if active is not None and is_external_backend(active):
+        metadata["runtime_note"] = EXTERNAL_RUNTIME_NOTE
     if trimmed:
         metadata["context_trimmed"] = trimmed
     return metadata
@@ -210,12 +221,15 @@ async def _ui_model_entries(
             continue
         is_installed = any(same_model_name(name, installed_name) for installed_name in installed)
         label = "Qwen3.8 27B CPU" if name == settings.deep_model.model_name else name
+        backend_name = spec.backend or settings.resident_model.backend
+        engine_key = external_engine_key(backend_name)
+        engine = settings.external_engine(backend_name) if engine_key else None
         entries.append(
             UIModelEntry(
                 id=name,
                 label=label,
                 role=spec.role.value,
-                backend=spec.backend or settings.resident_model.backend,
+                backend=backend_name,
                 context_tokens=spec.context_tokens,
                 estimated_ram_gb=spec.estimated_ram_gb,
                 quantization=spec.quantization,
@@ -223,6 +237,8 @@ async def _ui_model_entries(
                 available=is_installed,
                 loaded=any(same_model_name(name, loaded_name) for loaded_name in loaded_names),
                 thinking_locked=bool(spec.thinking_locked),
+                external_engine=(engine.display_name or engine_key) if engine else None,
+                runtime_note=EXTERNAL_RUNTIME_NOTE if engine is not None else None,
             )
         )
     entries.extend(_external_model_entries(settings, providers))
@@ -312,7 +328,10 @@ def create_app(
     usage_ledger = usage_ledger or UsageLedger(paths.logs_dir / "usage_ledger.jsonl")
     registry_path = registry_path or paths.config_dir / "models.yaml"
     try:
-        registry = ModelRegistry.load(registry_path)
+        registry = ModelRegistry.load(
+            registry_path,
+            enabled_external_engines=settings.backends.enabled_external(),
+        )
     except RegistryError:
         if resident is None:
             raise
@@ -978,6 +997,21 @@ def create_app(
         created = int(time.time())
         completion_id = f"chatcmpl-{request_id}"
         model_name = payload.model or resident.configured_model
+        if payload.tools:
+            spec = registry.get(model_name)
+            named_backend = spec.backend if spec and spec.backend else ""
+            engine = settings.external_engine(named_backend)
+            engine_key = external_engine_key(named_backend)
+            if engine is not None and engine_key is not None and not engine.supports_tools:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"external engine {engine_key} is registered with supports_tools: "
+                    "false, so this request's tool definitions would be silently dropped. "
+                    "Set supports_tools: true for that engine only after verifying it returns "
+                    "structured tool calls; LiteResident will not answer the tools with a "
+                    "different runtime instead.",
+                )
+
         evidence_sources: list[dict[str, Any]] = []
         if payload.attachment_ids or payload.knowledge_base_id:
             if len(payload.attachment_ids) > settings.retrieval.max_attachments_per_request:

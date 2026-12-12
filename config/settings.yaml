@@ -83,6 +83,35 @@ backends:
     admission:
       refuse_moe_under_window: true
       report_page_pressure: true
+  # Third-party inference engines that run on this machine, addressed in config/models.yaml
+  # as `backend: external:<id>`. There are none by default, and an engine has to be listed
+  # here AND enabled before a profile naming it loads at all - the registry refuses it rather
+  # than routing the model to a runtime the user did not pick.
+  #
+  # LiteResident never installs, downloads or PATH-searches for an engine. `launch` is
+  # optional: without it the server must already be running, and a request that finds it
+  # down fails. With it, `command` must be an absolute path to a file that exists, and only
+  # the process started here is terminated on shutdown.
+  #
+  # Whatever the engine loads occupies this laptop's RAM, so `estimated_ram_gb` on the
+  # profile stays mandatory in practice - the memory guard treats this path exactly like a
+  # native load, and refuses rather than guessing. Responses from an engine carry
+  # `runtime_note: External engine: not LiteResident sharded runtime`, and no shard
+  # handshake, window accounting or hit-rate telemetry exists for it.
+  #
+  # external:
+  #   coli:
+  #     base_url: http://127.0.0.1:8081/v1
+  #     timeout_seconds: 300
+  #     first_token_timeout_seconds: 900
+  #     process_names: [coli]      # so peak working set is measured over the engine's tree
+  #     display_name: Colibri
+  #     enabled: true
+  #     supports_tools: false      # tool calls are refused until the engine proves them
+  #     launch:
+  #       command: D:\tools\colibri\build\coli.exe
+  #       args: ["serve", "--model", "qwen3-coder-30b"]
+  #       ready_timeout_seconds: 600
 
 # Cloud providers are optional and local-first: nothing here is contacted until the
 # matching *_API_KEY variable exists in .env. These blocks only tune the vendor; edit an

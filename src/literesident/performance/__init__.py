@@ -21,6 +21,7 @@ from literesident.performance.cache_probe import (
     CacheState,
     classify_cache_state,
     probe_cache,
+    probe_paths,
     stream_shard_paths,
 )
 from literesident.performance.clock import ProcessorPerformanceCounter
@@ -34,6 +35,15 @@ from literesident.performance.context_optimizer import (
     compress_chunks,
     plan_document,
     segment_document,
+)
+from literesident.performance.engines import (
+    CROSS_ENGINE_PROMPTS,
+    EngineClient,
+    EngineTarget,
+    parse_engine_spec,
+    parse_engine_specs,
+    resolve_cache_paths,
+    run_engine_benchmark,
 )
 from literesident.performance.hardware import (
     AccelerationCapability,
@@ -59,6 +69,7 @@ from literesident.performance.sampler import ResourceSampler, SamplerSummary
 
 __all__ = [
     "COLD_THRESHOLD_MIB_PER_S",
+    "CROSS_ENGINE_PROMPTS",
     "AccelerationCapability",
     "AggregateMetrics",
     "BenchmarkPrompt",
@@ -75,6 +86,8 @@ __all__ = [
     "CpuInfo",
     "DocumentPlan",
     "DocumentSegment",
+    "EngineClient",
+    "EngineTarget",
     "GraphicsDeviceInfo",
     "HardwareProfiler",
     "HardwareReport",
@@ -95,10 +108,15 @@ __all__ = [
     "compress_chunks",
     "override_spec",
     "paired_difference",
+    "parse_engine_spec",
+    "parse_engine_specs",
     "plan_document",
     "plan_paired_runs",
     "probe_cache",
+    "probe_paths",
+    "resolve_cache_paths",
     "run_benchmark",
+    "run_engine_benchmark",
     "run_paired_benchmark",
     "segment_document",
     "stream_shard_paths",

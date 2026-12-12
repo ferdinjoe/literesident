@@ -242,12 +242,12 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 - `ModelShardManager`: GGUF inventory, SSD/mmap shard accounting, cache and prefetch simulation, and five synthetic strategies, each streamed as produced and validated before completion. It is a separate subsystem and disabled by default.
 - A read-only hardware and acceleration profiler, five-run measured prompts, performance-reality checks, and a bounded context optimizer.
 - **Cache-state-aware measurement**: a page-cache probe labels each run cold or warm, and `--paired` runs two configs alternately on the same prompt so a result cannot be a cache artifact. `scripts/benchmark_performance.py --paired t10:cpu_threads=10 --paired t16:cpu_threads=16`.
-- **An expert-cache study that could say no.** An opt-in router-trace hook in the fork records the real selected-expert IDs per token per layer; `scripts/expert_cache_sim.py` replays traces — or four synthetic routing models when no trace exists — through LRU and LRU+task-affinity caches over a 1/2/4/6/8 GiB sweep at measured per-expert byte strides, and returns hit rate, bytes/token, a decode ceiling and an explicit go/no-go. Findings and the leasing decision: [docs/model_sharding.md](docs/model_sharding.md).
+- **An expert-cache study that could say no.** An opt-in router-trace hook in the fork records the real selected-expert IDs per token per layer; `scripts/expert_cache_sim.py` replays traces — or four synthetic routing models when no trace exists — through LRU, LRU+task-affinity, and a learned-hot-set policy that models Colibri's `.coli_usage` pin table, over a 1/2/4/6/8 GiB sweep at measured per-expert byte strides, and returns hit rate, bytes/token, a decode ceiling and an explicit go/no-go. `--lookahead` adds the two ceilings a router predictor would have to beat. Findings and the leasing decision: [docs/expert_cache_model.md](docs/expert_cache_model.md), with the earlier record in [docs/model_sharding.md](docs/model_sharding.md).
 - `literesident.memory.rolling_memory`: an append-only session transcript, bounded digest compaction, cited recall of prior turns, and segment regeneration, driven today by its own benchmark rather than the chat route.
 
 ### Verification
 
-- **862 passed, 1 skipped in 198.57 s** offline by default, with Ruff clean across `src`, `scripts`, and `tests`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off.
+- **923 passed, 1 skipped in 175.57 s** offline by default, with Ruff clean across `src`, `tests`, `scripts`, and `examples`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off. The 2026-12-12 cross-engine work added 37: 13 benchmark-harness tests that mock an OpenAI-compatible endpoint, and 24 opt-in external-engine tests that prove a named engine never joins the local rotation, never inherits the RAM guard's provider exemption, and is refused rather than rerouted when disabled. Twenty-four more landed on the expert-cache simulator with its `lru_hotset` policy and `--lookahead` ceilings, taking that file from 50 tests to 74.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -828,7 +828,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **862 passed, 1 skipped in 198.57 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 49 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 50 expert-cache-simulator tests. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `scripts`, and `tests`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **923 passed, 1 skipped in 175.57 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 13 cross-engine benchmark tests that mock an OpenAI-compatible endpoint and prove the cold/warm filter and the alternating order, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 49 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 74 expert-cache-simulator tests — 50 of those from 2026-12-08, with 24 more for the `lru_hotset` pin policy and the `--lookahead` ceilings — plus 24 external-engine tests that keep a named engine out of the local rotation, charge it the RAM guard the native path pays, and refuse a profile whose engine is disabled instead of silently rerouting it. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `tests`, `scripts`, and `examples`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"
@@ -868,6 +868,46 @@ The context optimizer enforces 4,096 active tokens with a 1,024-token output res
 The native build reports `Available devices: (none)` on this laptop. Integrated Arc graphics and any NPU need a separate controlled load before a speedup can be claimed; without a discrete GPU, software cannot create GPU-class compute. A RAM disk, a larger page file, or a virtual GPU prevents allocation failures but adds neither RAM bandwidth nor GPU compute.
 
 See [the profiling guide, metric definitions, and classification rules](docs/performance_tuning.md).
+
+### Cross-engine head-to-head (opt-in, endpoints only)
+
+`scripts\benchmark_performance.py --engine LABEL=URL[,...]` runs the same fixed prompt suite against
+two or more OpenAI-compatible endpoints - LiteResident, a `coli serve` instance, Magnitude's local
+server - and reuses the paired A/B arithmetic: order alternates every round, and a pair whose two
+runs carry different cache labels is dropped rather than averaged. `--list-workloads` prints the
+four-workload contract. The harness never launches, installs, downloads or restarts an engine, and
+it leaves load throughput and shard hit rate as `n/a` for an engine that publishes no status
+document. [docs/engine_benchmark_plan.md](docs/engine_benchmark_plan.md) holds the environment
+measurements, the field-by-field coverage table, the download plan with RAM and disk arithmetic, and
+the two unresolved vendor-documentation contradictions that block any install.
+
+### Serving a model from a third-party engine (opt-in, off by default)
+
+A profile can name an engine that runs on this machine instead of the patched fork by setting
+`backend: external:<id>` in [config/models.yaml](config/models.yaml), with the endpoint, absolute launch
+command and process names declared under `external:` in [config/settings.yaml](config/settings.yaml).
+Nothing is on by default: unless the `external:` block enables that id, a profile naming the engine fails
+`ModelRegistry.load` rather than falling through to another runtime, so "disabled" means unreachable.
+`src/literesident/models/external_engine.py` keeps such an engine out of the local backend rotation -
+`select_backend()` and `/health` cannot adopt it, so an offline engine produces an error, never an
+answer from a different model - while staying outside `is_provider_backend()`, which means the RAM
+admission guard charges it exactly as it charges a native load. An unreachable engine is refused rather
+than downloaded, installed, or searched for on `PATH`, and `preload` refuses instead of pretending.
+Every answer made this way carries `runtime_note` in the API metadata and an **External** badge plus an
+"External engine (…)" line in the model menu, so a response can never be mistaken for a native-sharded
+one; a profile registered with `supports_tools: false` gets a 400 instead of having its tool definitions
+silently dropped. Twenty-four tests in [tests/test_external_engine_backend.py](tests/test_external_engine_backend.py)
+hold those invariants. The walkthrough is §3b of the in-app Connect guide
+([src/literesident/ui/connect-a-model.md](src/literesident/ui/connect-a-model.md)).
+
+Two companion reviews set the ground rules for any comparison. [docs/licence_review.md](docs/licence_review.md)
+records what the licences actually say at the pinned commits - both candidate engines are Apache-2.0, the
+fork is MIT, and the real exposure is elsewhere: LiteResident has no licence file of its own, and the
+Sarvam-1 and nemotron weight trees carry non-commercial or unidentified terms - so running an unmodified
+engine against it is safe, copying its code into this repo is not, and reimplementing a documented idea
+is. [docs/model_defaults_review.md](docs/model_defaults_review.md) tabulates every registered profile
+against what this laptop has actually measured, marks the eight profiles with no decode benchmark as
+`unavailable`, and changes no default.
 
 ## Rolling external memory
 

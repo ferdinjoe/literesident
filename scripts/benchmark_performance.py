@@ -1,8 +1,13 @@
 """Measure a reproducible CPU decode baseline and classify the bottleneck.
 
-Phase-one profiling only: this command never changes model files, shard counts, or
-system settings. Run it while the runtime is otherwise idle so five-run means are
-comparable.
+Two modes, one artifact shape. The default drives the in-process ``ResidentModel`` and tunes
+LiteResident's own profile; ``--engine`` drives any set of OpenAI-compatible endpoints - a second
+llama.cpp build, ``coli serve``, a Magnitude server - over HTTP with the same prompts, seed and
+token budget, so an engine claim can be checked on this machine instead of quoted.
+
+Neither mode changes model files, shard counts, or system settings, and neither one installs,
+launches or downloads an engine: an ``--engine`` target must already be listening. Run while the
+runtime is otherwise idle so the means are comparable.
 """
 
 import argparse
@@ -15,10 +20,13 @@ from literesident.config import ConfigError, load_settings
 from literesident.models import BackendError, RamBudgetError, ResidentModel
 from literesident.models.registry import ModelRegistry, RegistryError
 from literesident.performance import (
+    CROSS_ENGINE_PROMPTS,
     BenchmarkPrompt,
     HardwareProfiler,
     PairedConfig,
+    parse_engine_specs,
     run_benchmark,
+    run_engine_benchmark,
     run_paired_benchmark,
 )
 from literesident.telemetry import configure_logging
@@ -86,10 +94,29 @@ def _parse_paired(items: list[str]) -> list[PairedConfig]:
     return configs
 
 
+def _workloads_markdown() -> str:
+    lines = [
+        "# Cross-engine workloads",
+        "",
+        "One fixed set, identical for every endpoint. Changing this list invalidates every",
+        "comparison made against it, so treat it as part of the measurement contract.",
+        "",
+        "| Workload | Budget | Prompt |",
+        "| --- | --- | --- |",
+    ]
+    for prompt in CROSS_ENGINE_PROMPTS:
+        first_line = prompt.prompt.replace("\n", " ")
+        lines.append(
+            f"| {prompt.name} | {prompt.max_tokens} tokens | {first_line[:160]}... |"
+        )
+    return "\n".join(lines)
+
+
 async def _run(args: argparse.Namespace) -> int:
     settings = load_settings()
-    if args.model:
-        settings.resident_model.model_name = args.model
+    if args.list_workloads:
+        print(_workloads_markdown())
+        return 0
     if args.threads is not None:
         settings.hardware.cpu_threads = args.threads
     configure_logging(settings, settings.project_paths.logs_dir)
@@ -105,15 +132,13 @@ async def _run(args: argparse.Namespace) -> int:
         else:
             _print_hardware(hardware)
         return 0
-    registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
-    resident = ResidentModel(settings, registry)
     prompts = (
         tuple(
             BenchmarkPrompt(name=f"custom_{index}", prompt=text)
             for index, text in enumerate(args.prompt)
         )
         if args.prompt
-        else FIXED_PROMPTS
+        else (CROSS_ENGINE_PROMPTS if args.cross_workloads else FIXED_PROMPTS)
     )
     output_dir = Path(args.output) if args.output else _default_output_dir()
     if args.no_cache_probe:
@@ -125,6 +150,32 @@ async def _run(args: argparse.Namespace) -> int:
     warmup = (
         args.warmup if args.warmup is not None else settings.performance.benchmark.warmup_runs
     )
+    if args.engine:
+        # An engine run never touches the registry or the resident model: every target, including
+        # LiteResident itself, is reached over its own OpenAI-compatible endpoint, so the numbers
+        # are comparable as HTTP clients see them.
+        targets = parse_engine_specs(args.engine)
+        report = await run_engine_benchmark(
+            settings,
+            targets,
+            prompts=prompts,
+            rounds=args.rounds or settings.performance.benchmark.repeats,
+            warmup=warmup,
+            max_tokens=max_tokens,
+            seed=seed,
+            temperature=args.temperature,
+            output_dir=output_dir,
+        )
+        if args.json:
+            print(report.to_json())
+        else:
+            print(report.as_markdown())
+            print(f"Artifacts: {output_dir.resolve()}")
+        return 0
+    registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
+    resident = ResidentModel(settings, registry)
+    if args.model:
+        settings.resident_model.model_name = args.model
     if args.paired:
         report = await run_paired_benchmark(
             settings,
@@ -220,6 +271,29 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         help="measured A/B rounds per prompt for --paired (default: benchmark.repeats)",
     )
+    parser.add_argument(
+        "--engine",
+        action="append",
+        metavar="LABEL=URL[,model=ID][,quant=Q][,process=a+b][,cache=p+q][,status=/path]",
+        help=(
+            "benchmark an OpenAI-compatible endpoint instead of the in-process resident; give "
+            "at least two, e.g. --engine literesident=http://127.0.0.1:7777/v1,model=qwen38-27b"
+            "-cpu,process=literesident,cache=data/runtime_shards/qwen38-27b-cpu/manifest.json "
+            "--engine coli=http://127.0.0.1:8000/v1,model=qwen3-coder-q3,process=coli. The "
+            "harness connects to an endpoint you started; it never launches, installs or "
+            "downloads an engine."
+        ),
+    )
+    parser.add_argument(
+        "--cross-workloads",
+        action="store_true",
+        help="use the fixed four-workload cross-engine set instead of the resident prompts",
+    )
+    parser.add_argument(
+        "--list-workloads",
+        action="store_true",
+        help="print the fixed cross-engine workload set and exit",
+    )
     args = parser.parse_args(argv)
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
@@ -229,6 +303,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rounds must be positive")
     if args.paired is not None and len(args.paired) != 2:
         parser.error("--paired must be given exactly twice, once per config")
+    if args.engine is not None:
+        if args.paired:
+            parser.error("--engine compares endpoints and cannot be combined with --paired")
+        if len(args.engine) < 2:
+            parser.error("--engine must be given at least twice, once per endpoint")
     if args.warmup is not None and args.warmup < 0:
         parser.error("--warmup cannot be negative")
     if args.threads is not None and args.threads < 1:

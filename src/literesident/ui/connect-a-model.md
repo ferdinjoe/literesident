@@ -114,6 +114,58 @@ llama-server -m model.gguf --host 127.0.0.1 --port 8080 --ctx-size 4096
 
 Then register a profile with `backend: llama_cpp`, exactly as in section 2.
 
+## 3b. A third-party engine that runs here (opt-in)
+
+Section 3 shares one endpoint slot, one `backend` label and no gate. Use an
+`external:<id>` engine when you want the process to be **addressable and labelled on its own** —
+`coli serve`, Magnitude's local server, or any engine whose weights occupy this laptop's RAM but
+which LiteResident does not shard.
+
+```yaml
+# config/settings.yaml
+backends:
+  external:
+    coli:
+      base_url: http://127.0.0.1:8081/v1
+      process_names: [coli]     # peak working set is then measured over the engine's tree
+      display_name: Colibri
+      enabled: true             # absent or false => profiles naming it do not load
+      supports_tools: false     # a tools request is refused, not answered with prose
+      launch:                   # optional; without it the server must already be running
+        command: D:\tools\colibri\build\coli.exe   # absolute path to an existing file
+        args: ["serve", "--model", "qwen3-coder-30b"]
+        ready_timeout_seconds: 600
+```
+
+```yaml
+# config/models.yaml — the RAM figure is what the guard admits or refuses the load on
+models:
+  coli-qwen3-coder-30b:
+    backend: external:coli
+    role: general
+    estimated_ram_gb: 12.9      # the UD-Q3_K_XL file is 13,806,312,608 B = 12.86 GiB
+    estimate_source: configured
+    context_tokens: 4096
+```
+
+What that buys you, and what it refuses to do:
+
+- **Off by default, unreachable when off.** `ModelRegistry.load()` only accepts a profile whose
+  engine id is enabled, so a disabled engine means the model 404s. It never silently reruns on the
+  native runtime, and `select_backend()` never adopts an engine as the resident model.
+- **The RAM guard still applies.** An `external:<id>` name is deliberately not a provider, so the
+  profile needs a real `estimated_ram_gb`; without one the load is refused instead of assumed free.
+- **Every answer says how it was made.** `literesident.runtime_note` reads
+  `External engine: not LiteResident sharded runtime`, in streamed and non-streamed responses and in
+  the model picker, and the model badge shows `External` instead of `CPU`.
+- **Nothing is installed or fetched.** No `PATH` lookup, no download. If `launch` is configured and
+  the engine never answers, LiteResident terminates the process it started and reports the exit
+  code; a process the user started is left alone.
+
+Benchmark it against the native runtime with `scripts/benchmark_performance.py --engine`; the plan
+and the workload contract are in `docs/engine_benchmark_plan.md`. The harness talks to an endpoint
+and starts nothing.
+
 ## 4. A cloud vendor whose wire format is OpenAI-compatible
 
 OpenAI, Alibaba Cloud Model Studio (Qwen / DashScope), DeepSeek, Mistral, Groq, xAI and

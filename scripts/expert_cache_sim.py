@@ -24,6 +24,16 @@ so the sweep is still reproducible; the task column then reads synthetic:<model>
     ./.venv/Scripts/python.exe scripts/expert_cache_sim.py \
         --manifest data/runtime_shards/gpt-oss-20b/manifest.json \
         --synthesize document-qa:zipf --synthesize lesson-planning:task_affine
+
+--lookahead answers a separate question: how much of the next expert selection a router-side
+predictor could have known in advance, which is the ceiling any lookahead prefetch would reach.
+
+    ./.venv/Scripts/python.exe scripts/expert_cache_sim.py --trace a.lret --lookahead
+
+Three eviction rules are available: lru, lru_affinity (prefer to drop another task's block), and
+lru_hotset, which models Colibri's on-disk usage table by pinning the experts a warm-up prefix
+selected most often so LRU cannot evict them. Pass --policies lru,lru_affinity,lru_hotset to
+compare them; the older two keep the numbers they produced before the third one existed.
 """
 
 from __future__ import annotations
@@ -35,6 +45,7 @@ import random
 import struct
 import sys
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -50,6 +61,17 @@ RECORD_ROUTING = 2
 #: The two byte paths measured on this host (docs/model_sharding.md). A ceiling divides by these.
 DEFAULT_VOLUME_MIB_S = 40.7
 DEFAULT_NVME_MIB_S = 4586.7
+
+#: Names the replay understands. A new policy may only change the eviction *choice*: the rows the
+#: older policies print are asserted byte-identical, and a policy runs only when it is named.
+POLICIES = ("lru", "lru_affinity", "lru_hotset")
+
+#: Colibri keeps the dense part resident, streams the routed experts, and pins the ones its on-disk
+#: usage table (.coli_usage) has seen often. The warm-up prefix stands in for that table offline:
+#: the first fraction of a trace, or an earlier trace of the same task. pin fraction caps how much
+#: of the byte budget the usage table may hold out of LRU's reach; the rest runs as plain LRU.
+HOTSET_WARMUP_FRACTION = 0.25
+HOTSET_PIN_FRACTION = 0.5
 
 GGUF_FIXED = {
     0: ("<B", 1), 1: ("<b", 1), 2: ("<H", 2), 3: ("<h", 2), 4: ("<I", 4), 5: ("<i", 4),
@@ -448,6 +470,8 @@ class CacheStats:
     accesses: int
     misses: int
     resident_bytes: int
+    #: blocks the usage table held at the end of the replay; zero for every policy but lru_hotset
+    hotset_pinned_blocks: int
     #: predictions, not measurements: a byte-path model over the geometry above
     model_hit_rate: float
     model_miss_bytes_per_token: float
@@ -476,28 +500,43 @@ def simulate(
     shared_cache: bool = False,
     volume_mib_s: float = DEFAULT_VOLUME_MIB_S,
     nvme_mib_s: float = DEFAULT_NVME_MIB_S,
+    hotset_warmup: float = HOTSET_WARMUP_FRACTION,
+    hotset_pin_fraction: float = HOTSET_PIN_FRACTION,
 ) -> list[CacheStats]:
     """Replay routing over a byte-budgeted LRU, once per trace, or once across all of them.
 
     policy="lru" evicts the least recently used expert block. policy="lru_affinity" is the same
     cache with task locality: on eviction it prefers a block belonging to another task, which is
-    what keeping a session's hot experts costs you when the session changes.
+    what keeping a session's hot experts costs you when the session changes. policy="lru_hotset"
+    is the Colibri shape: the experts a warm-up prefix selected most often are pinned by a usage
+    table and LRU cannot take them, the rest of the budget runs as plain LRU. A pinned block still
+    misses on its first visit, because reading the usage table off disk costs the same bytes the
+    pin keeps resident - a pin buys retention, not a free load.
     """
-    if policy not in ("lru", "lru_affinity"):
-        raise ValueError(f"unknown policy {policy!r}")
+    if policy not in POLICIES:
+        raise ValueError(f"unknown policy {policy!r}, expected one of {POLICIES}")
 
     per_layer = expert_bytes_per_layer or {}
     rows: list[CacheStats] = []
     # a shared cache is the multi-task session: one resident set, replayed trace after trace.
     # separate caches answer what a single task on its own would see, starting cold.
     cache: OrderedDict[tuple[int, int], tuple[int, str]] = OrderedDict()
+    learned: set[tuple[int, int]] = set()
 
     for trace in traces:
         events = token_events(trace)
+        pins: frozenset[tuple[int, int]] = frozenset()
+        if policy == "lru_hotset":
+            counts = expert_usage(events, per_layer, hotset_warmup)
+            pins = hotset_pins(counts, per_layer, capacity_bytes, page_bytes, hotset_pin_fraction)
+            if shared_cache:
+                # one session, one usage table: what an earlier task learned protects it too
+                learned |= pins
+                pins = frozenset(learned)
         rows.append(_run_events(
             trace.task, policy, capacity_bytes, events, per_layer, page_bytes,
             cache if shared_cache else OrderedDict(),
-            fixed_bytes_per_token, volume_mib_s, nvme_mib_s,
+            fixed_bytes_per_token, volume_mib_s, nvme_mib_s, pins,
         ))
     return rows
 
@@ -508,11 +547,67 @@ def _item_bytes(expert_bytes: int, page_bytes: int) -> int:
     return -(-expert_bytes // page_bytes) * page_bytes  # a lease cannot end mid-page
 
 
+def expert_usage(
+    events: list[TokenEvent], per_layer: dict[int, int], warmup_fraction: float
+) -> dict[int, dict[int, int]]:
+    """Selection counts per (layer, expert) over the warm-up prefix of a trace."""
+    limit = int(len(events) * min(max(warmup_fraction, 0.0), 1.0))
+    counts: dict[int, dict[int, int]] = {}
+    for event in events[:limit]:
+        if per_layer.get(event.layer, 0) <= 0:
+            continue
+        row = counts.setdefault(event.layer, {})
+        for expert in event.experts:
+            row[expert] = row.get(expert, 0) + 1
+    return counts
+
+
+def hotset_pins(
+    counts: dict[int, dict[int, int]],
+    per_layer: dict[int, int],
+    capacity_bytes: int,
+    page_bytes: int = 0,
+    pin_fraction: float = HOTSET_PIN_FRACTION,
+) -> frozenset[tuple[int, int]]:
+    """The (layer, expert) blocks a usage table pins, capped at pin_fraction of the budget.
+
+    The pin budget is split evenly across the layers the warm-up prefix saw, so a usage table
+    cannot spend the whole budget on layer 0 and leave the deep layers unpinned. Within a layer
+    the ranking is by warm-up count with the lower expert id breaking ties, so the pinned set is a
+    function of the counts alone and a rebuild from the same routing pins the same blocks. A layer
+    whose blocks are individually larger than its share pins nothing.
+    """
+    budget = capacity_bytes * min(max(pin_fraction, 0.0), 1.0)
+    layers = sorted(layer for layer in counts if per_layer.get(layer, 0) > 0)
+    if not layers:
+        return frozenset()
+    share = budget / len(layers)
+    pins: set[tuple[int, int]] = set()
+    for layer in layers:
+        item = _item_bytes(per_layer[layer], page_bytes)
+        used = 0
+        for expert, _count in sorted(counts[layer].items(), key=lambda kv: (-kv[1], kv[0])):
+            if used + item > share:
+                break
+            pins.add((layer, expert))
+            used += item
+    return frozenset(pins)
+
+
 def _evict(
-    cache: OrderedDict[tuple[int, int], tuple[int, str]], current_task: str, policy: str
+    cache: OrderedDict[tuple[int, int], tuple[int, str]],
+    current_task: str,
+    policy: str,
+    pins: frozenset[tuple[int, int]] = frozenset(),
 ) -> int:
     # move_to_end marks the recent side, so the front of the map is the least recently used
     key = next(iter(cache)) if policy == "lru" else None
+    if policy == "lru_hotset":
+        # the usage table is what makes these blocks unfree: LRU never takes them, and only when
+        # nothing else is left does the budget win over the pin, so the replay always terminates
+        key = next((k for k in cache if k not in pins), None)
+        if key is None:
+            key = next(iter(cache))
     if key is None:
         # prefer a block left by another task; fall back to the oldest overall
         key = next((k for k, (_b, t) in cache.items() if t != current_task), None)
@@ -533,6 +628,7 @@ def _run_events(
     fixed_bytes_per_token: int,
     volume_mib_s: float,
     nvme_mib_s: float,
+    pins: frozenset[tuple[int, int]] = frozenset(),
 ) -> CacheStats:
     resident = sum(b for b, _t in cache.values())
     accesses = hits = misses = miss_bytes = 0
@@ -554,7 +650,7 @@ def _run_events(
             cache[key] = (item, task)
             resident += item
             while resident > capacity_bytes and cache:
-                resident -= _evict(cache, task, policy)
+                resident -= _evict(cache, task, policy, pins)
             if key in cache:  # a block larger than the whole budget cannot stay resident
                 cache.move_to_end(key)
 
@@ -570,12 +666,153 @@ def _run_events(
         accesses=accesses,
         misses=misses,
         resident_bytes=resident,
+        hotset_pinned_blocks=sum(1 for key in cache if key in pins),
         model_hit_rate=round(hits / accesses, 6) if accesses else 0.0,
         model_miss_bytes_per_token=round(per_token, 4),
         model_bytes_per_token=round(total, 4),
         model_tokens_per_s_volume=_ceil_throughput(total, volume_mib_s),
         model_tokens_per_s_nvme=_ceil_throughput(total, nvme_mib_s),
     )
+
+
+# -------------------------------------------------------------------------- router lookahead
+
+
+@dataclass(frozen=True)
+class LookaheadStats:
+    """How much of a selection a predictor could have known before the router asked for it.
+
+    cross_layer_rate answers "of the experts layer N+1 picked for this token, how many had layer N
+    of the same token picked" - the signal a within-token router lookahead would use.
+    cross_token_rate answers the same against the previous token's picks at the same layer, which is
+    what prefetching the next decode step's experts would use. Both are ceilings: what a perfect
+    predictor of that form could hit, not what any predictor does hit.
+    """
+
+    task: str
+    frames: int
+    layers: int
+    cross_layer_hits: int
+    cross_layer_total: int
+    cross_token_hits: int
+    cross_token_total: int
+
+    @property
+    def cross_layer_rate(self) -> float:
+        return self.cross_layer_hits / self.cross_layer_total if self.cross_layer_total else 0.0
+
+    @property
+    def cross_token_rate(self) -> float:
+        return self.cross_token_hits / self.cross_token_total if self.cross_token_total else 0.0
+
+    def as_row(self) -> dict[str, object]:
+        row = asdict(self)
+        row["model_cross_layer_rate"] = round(self.cross_layer_rate, 6)
+        row["model_cross_token_rate"] = round(self.cross_token_rate, 6)
+        return row
+
+
+def token_frames(trace: ExpertTrace) -> list[dict[int, tuple[int, ...]]]:
+    """One entry per generated token: layer -> the ids that token selected, in trace order."""
+    frames: dict[tuple[int, int], dict[int, tuple[int, ...]]] = {}
+    for record in trace.records:
+        for index in range(record.n_tokens):
+            start = index * record.n_used
+            picks = record.ids[start:start + record.n_used]
+            frames.setdefault((record.step, index), {})[record.layer] = picks
+    return list(frames.values())
+
+
+def lookahead_stats(trace: ExpertTrace) -> LookaheadStats:
+    """Count the two predictor ceilings over one trace's routing."""
+    frames = token_frames(trace)
+    layers = trace.layers()
+
+    cross_layer_hits = cross_layer_total = 0
+    for frame in frames:
+        ordered = [layer for layer in layers if layer in frame]
+        for earlier, later in zip(ordered, ordered[1:], strict=False):
+            known = set(frame[earlier])
+            picks = frame[later]
+            cross_layer_total += len(picks)
+            cross_layer_hits += sum(1 for expert in picks if expert in known)
+
+    cross_token_hits = cross_token_total = 0
+    previous: dict[int, tuple[int, ...]] | None = None
+    for frame in frames:
+        if previous is not None:
+            for layer, picks in frame.items():
+                seen = previous.get(layer)
+                if seen is None:
+                    continue
+                known = set(seen)
+                cross_token_total += len(picks)
+                cross_token_hits += sum(1 for expert in picks if expert in known)
+        previous = frame
+    return LookaheadStats(
+        task=trace.task,
+        frames=len(frames),
+        layers=len(layers),
+        cross_layer_hits=cross_layer_hits,
+        cross_layer_total=cross_layer_total,
+        cross_token_hits=cross_token_hits,
+        cross_token_total=cross_token_total,
+    )
+
+
+def lookahead_group(row: LookaheadStats) -> str:
+    """The routing model behind a synthesised trace, or "traced" for a capture."""
+    parts = row.task.split(":")
+    return parts[1] if len(parts) == 3 and parts[0] == "synthetic" else "traced"
+
+
+def summarize_lookahead(
+    rows: list[LookaheadStats], key: Callable[[LookaheadStats], str] = lookahead_group
+) -> dict[str, tuple[int, int, int, int]]:
+    """Pool the raw counts by routing model or by workload, so a share weighs its selections."""
+    out: dict[str, tuple[int, int, int, int]] = {}
+    for row in rows:
+        group = key(row)
+        hits_l, total_l, hits_t, total_t = out.get(group, (0, 0, 0, 0))
+        out[group] = (
+            hits_l + row.cross_layer_hits, total_l + row.cross_layer_total,
+            hits_t + row.cross_token_hits, total_t + row.cross_token_total,
+        )
+    return out
+
+
+def lookahead_workload(row: LookaheadStats) -> str:
+    """The workload label of a trace: the task a capture tagged, or the one we synthesized."""
+    parts = row.task.split(":")
+    return parts[2] if len(parts) == 3 and parts[0] == "synthetic" else row.task
+
+
+def _print_lookahead_group(groups: dict[str, tuple[int, int, int, int]], title: str) -> None:
+    print(f"{title:26} {'layer->layer':>13} {'token->token':>13}")
+    print("-" * 53)
+    for key, (hits_l, total_l, hits_t, total_t) in sorted(groups.items()):
+        layer = 100.0 * hits_l / total_l if total_l else 0.0
+        token = 100.0 * hits_t / total_t if total_t else 0.0
+        print(f"{key[:26]:26} {layer:12.2f}% {token:12.2f}%")
+
+
+def print_lookahead(rows: list[LookaheadStats]) -> None:
+    print()
+    print("ROUTER-LOOKAHEAD PREDICTABILITY. The same caveat applies: the routing of synthetic:*")
+    print("rows was generated, so those shares are properties of the routing model. A row from a")
+    print("capture is a measurement of the ids that run selected.")
+    print()
+    print(f"{'task':26} {'tok':>5} {'lay':>4} {'layer->layer':>13} {'token->token':>13}")
+    print("-" * 64)
+    for row in rows:
+        print(
+            f"{row.task[:26]:26} {row.frames:5d} {row.layers:4d} "
+            f"{row.cross_layer_rate * 100:12.2f}% {row.cross_token_rate * 100:12.2f}%"
+        )
+    print()
+    _print_lookahead_group(summarize_lookahead(rows), "routing model")
+    print()
+    _print_lookahead_group(summarize_lookahead(rows, lookahead_workload), "workload")
 
 
 # ------------------------------------------------------------------------- cross-checking
@@ -825,9 +1062,16 @@ def main(argv: list[str] | None = None) -> int:
                              "expert cache can avoid, and checks the trace strides")
     parser.add_argument("--capacities", default="1,2,4,6,8",
                         help="cache sizes in GiB, comma separated")
-    parser.add_argument("--policies", default="lru,lru_affinity")
+    parser.add_argument("--policies", default="lru,lru_affinity",
+                        help=f"comma separated subset of {', '.join(POLICIES)}")
     parser.add_argument("--shared-cache", action="store_true",
                         help="replay every trace against one resident set, i.e. one session")
+    parser.add_argument("--hotset-warmup", type=float, default=HOTSET_WARMUP_FRACTION,
+                        help="fraction of each trace the lru_hotset usage table learns from")
+    parser.add_argument("--hotset-pin-fraction", type=float, default=HOTSET_PIN_FRACTION,
+                        help="fraction of the byte budget lru_hotset keeps pinned against LRU")
+    parser.add_argument("--lookahead", action="store_true",
+                        help="also print how predictable the routing is to a router lookahead")
     parser.add_argument("--page-bytes", type=int, default=0,
                         help="round each lease up to this granularity; 0 means exact byte ranges")
     parser.add_argument("--extra-fixed-mib", type=float, default=0.0,
@@ -913,8 +1157,12 @@ def main(argv: list[str] | None = None) -> int:
             expert_bytes_per_layer=per_layer, fixed_bytes_per_token=fixed,
             page_bytes=args.page_bytes, shared_cache=args.shared_cache,
             volume_mib_s=args.volume_mib_s, nvme_mib_s=args.nvme_mib_s,
+            hotset_warmup=args.hotset_warmup, hotset_pin_fraction=args.hotset_pin_fraction,
         )
     ]
+
+    if args.lookahead:
+        print_lookahead([lookahead_stats(trace) for trace in traces])
 
     print()
     print("MODEL OUTPUT, NOT MEASUREMENTS. The tok/s columns divide a measured byte path")

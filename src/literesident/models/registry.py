@@ -5,14 +5,19 @@ entry may leave ``estimated_ram_gb`` null, in which case the guard derives an es
 from the model's on-disk size.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from literesident.config import BackendName, is_provider_backend
+from literesident.config import (
+    BackendName,
+    ExternalEngineName,
+    external_engine_key,
+    is_provider_backend,
+)
 from literesident.models.base import FlashAttnMode
 
 
@@ -42,7 +47,8 @@ class ModelSpec(BaseModel):
 
     name: str = Field(min_length=1)
     role: ModelRole = ModelRole.GENERAL
-    backend: BackendName | None = None
+    #: ``external:<id>`` names a third-party engine the user enabled under backends.external.
+    backend: BackendName | ExternalEngineName | None = None
     source: str | None = None
     quantization: str | None = None
     context_tokens: int = Field(4096, ge=1)
@@ -111,7 +117,13 @@ class ModelRegistry:
         return cls({})
 
     @classmethod
-    def load(cls, path: Path) -> "ModelRegistry":
+    def load(cls, path: Path, *, enabled_external_engines: Sequence[str] = ()) -> "ModelRegistry":
+        """Parse ``models.yaml``, allowing ``external:<id>`` only for engines that are enabled.
+
+        A profile may name an engine the user switched off in ``settings.yaml``; refusing it here
+        is what makes "off by default" mean the model is unreachable rather than quietly routed.
+        """
+        allowed = set(enabled_external_engines)
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
@@ -138,6 +150,14 @@ class ModelRegistry:
             raise RegistryError("\n".join(lines)) from exc
         for spec in specs.values():
             if spec.backend is None or spec.runs_remotely:
+                continue
+            key = external_engine_key(str(spec.backend))
+            if key is not None:
+                if key not in allowed:
+                    raise RegistryError(
+                        f"{path}: model {spec.name!r} names external engine {key!r}, which is "
+                        "not enabled under backends.external in config/settings.yaml"
+                    )
                 continue
             if spec.backend != "llama_cpp_sharded":
                 raise RegistryError(

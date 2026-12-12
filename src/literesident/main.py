@@ -53,7 +53,10 @@ def _load_settings() -> Settings:
 
 
 def _load_resident(settings: Settings) -> ResidentModel:
-    registry = ModelRegistry.load(settings.project_paths.config_dir / "models.yaml")
+    registry = ModelRegistry.load(
+        settings.project_paths.config_dir / "models.yaml",
+        enabled_external_engines=settings.backends.enabled_external(),
+    )
     return ResidentModel(settings, registry)
 
 

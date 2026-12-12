@@ -141,6 +141,63 @@ def _free_ram_gb() -> float | None:
         return None
 
 
+def probe_paths(
+    paths: Sequence[Path],
+    *,
+    samples: int = 4,
+    chunk_mib: int = 2,
+    threshold_mib_per_s: float = COLD_THRESHOLD_MIB_PER_S,
+    clock: Callable[[], float] = time.perf_counter,
+    free_ram: Callable[[], float | None] = _free_ram_gb,
+    origin: str = "the probe file list",
+) -> CacheProbeResult:
+    """Label a run by the cache state of an arbitrary file list.
+
+    The manifest-shaped variant, :func:`probe_cache`, is this function with the sidecar
+    lookup in front of it. Cross-engine benchmarking needs the same cold/warm label for
+    weights this project did not shard, so the file list is the input rather than a manifest.
+    """
+    available = len(paths)
+    chunk_bytes = max(1, chunk_mib) * MIB
+    selected = tuple(paths[index] for index in spread_indexes(available, samples))
+    started = clock()
+    bytes_read = sum(_read_chunk(path, chunk_bytes) for path in selected)
+    seconds = max(0.0, clock() - started)
+    rate = bytes_read / MIB / seconds if bytes_read and seconds > 0 else None
+    state = classify_cache_state(rate, threshold_mib_per_s)
+    notes = [
+        f"probe read {bytes_read / MIB:.1f} MiB of {len(selected)} file(s); "
+        "those bytes are now in the page cache",
+    ]
+    if not paths:
+        notes.append(f"{origin} names no readable file, so the cache state is unmeasured")
+    elif not bytes_read:
+        notes.append("the probe read no bytes, so the cache state is unmeasured")
+    elif state is CacheState.WARM:
+        notes.append(
+            f"weights are cached (~{rate:.0f} MiB/s): this run measures the byte path "
+            "from RAM, not from the volume"
+        )
+    elif state is CacheState.COLD:
+        notes.append(
+            f"weights are not cached (~{rate:.0f} MiB/s): the volume is in the read path"
+        )
+    else:
+        notes.append("the probe read bytes faster than the clock could time them")
+    return CacheProbeResult(
+        state=state,
+        mib_per_s=rate,
+        seconds=seconds,
+        bytes_read=bytes_read,
+        chunk_bytes=max(1, chunk_mib) * MIB,
+        files_sampled=len(selected),
+        files_available=available,
+        threshold_mib_per_s=threshold_mib_per_s,
+        free_ram_gb=free_ram(),
+        notes=tuple(notes),
+    )
+
+
 def probe_cache(
     manifest_file: Path | None,
     *,
@@ -168,43 +225,24 @@ def probe_cache(
             notes=("no runtime shard manifest is known, so the cache state is unmeasured",),
         )
     paths = stream_shard_paths(manifest_file)
-    available = len(paths)
-    selected = tuple(paths[index] for index in spread_indexes(available, samples))
-    started = clock()
-    bytes_read = sum(_read_chunk(path, chunk_bytes) for path in selected)
-    seconds = max(0.0, clock() - started)
-    rate = bytes_read / MIB / seconds if bytes_read and seconds > 0 else None
-    state = classify_cache_state(rate, threshold_mib_per_s)
-    notes = [
-        f"probe read {bytes_read / MIB:.1f} MiB of {len(selected)} sidecar(s); "
-        "those bytes are now in the page cache",
-    ]
-    if not paths:
-        notes.append(f"manifest {manifest_file} lists no readable streamable sidecars")
-    elif not bytes_read:
-        notes.append("the probe read no bytes, so the cache state is unmeasured")
-    elif state is CacheState.WARM:
-        notes.append(
-            f"sidecars are cached (~{rate:.0f} MiB/s): this run measures the byte path "
-            "from RAM, not from the volume"
-        )
-    elif state is CacheState.COLD:
-        notes.append(
-            f"sidecars are not cached (~{rate:.0f} MiB/s): the volume is in the read path"
-        )
-    else:
-        notes.append("the probe read bytes faster than the clock could time them")
-    return CacheProbeResult(
-        state=state,
-        mib_per_s=rate,
-        seconds=seconds,
-        bytes_read=bytes_read,
-        chunk_bytes=chunk_bytes,
-        files_sampled=len(selected),
-        files_available=available,
+    result = probe_paths(
+        paths,
+        samples=samples,
+        chunk_mib=chunk_mib,
         threshold_mib_per_s=threshold_mib_per_s,
-        free_ram_gb=free_ram(),
-        notes=tuple(notes),
+        clock=clock,
+        free_ram=free_ram,
+        origin=f"manifest {manifest_file}",
+    )
+    if paths or not result.notes:
+        return result
+    # A manifest with no sidecars is a different failure from an empty file list, and the
+    # original wording is the one the sharded runtime's callers expect to read.
+    return result.model_copy(
+        update={
+            "notes": result.notes
+            + (f"manifest {manifest_file} lists no readable streamable sidecars",)
+        }
     )
 
 

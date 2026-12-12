@@ -9,6 +9,7 @@ import collections
 import io
 import json
 import struct
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -656,3 +657,280 @@ def test_main_replays_the_traces_it_can_read(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "skipped" in captured.err
     assert "qa" in captured.out
+
+
+# ------------------------------------------------------------------- lru_hotset: pinned experts
+#
+# The golden rows below are hand-derived from the eviction rules, not copied from a run: they are
+# what the two pre-existing policies must still print now that a third policy exists.
+
+
+def _ids_trace(tmp_path, ids, task="qa", expert_bytes=KB):
+    return read_trace(trace_file(tmp_path / f"{task}.lret", task, ids, expert_bytes))
+
+
+def test_three_policies_are_advertised_and_hotset_is_opt_in():
+    assert sim.POLICIES == ("lru", "lru_affinity", "lru_hotset")
+
+
+def test_lru_golden_row_is_unchanged_by_the_hotset_work(tmp_path):
+    trace = _ids_trace(tmp_path, [0, 1, 0, 2, 0, 1, 0, 2])
+    row = simulate(
+        [trace], capacity_bytes=2 * KB, policy="lru", expert_bytes_per_layer={0: KB},
+        fixed_bytes_per_token=512,
+    )[0]
+    assert (row.tokens, row.accesses, row.misses) == (8, 8, 5)
+    assert row.model_hit_rate == pytest.approx(3 / 8)
+    assert row.model_miss_bytes_per_token == pytest.approx(640.0)
+    assert row.model_bytes_per_token == pytest.approx(1152.0)
+    assert row.resident_bytes == 2 * KB
+    assert row.hotset_pinned_blocks == 0  # nothing is pinned outside the hot-set policy
+
+
+def test_lru_affinity_golden_row_is_unchanged_for_a_single_task(tmp_path):
+    # one task owns every block, so affinity's "evict another task first" rule falls back to LRU
+    trace = _ids_trace(tmp_path, [0, 1, 0, 2, 0, 1, 0, 2])
+    row = simulate(
+        [trace], capacity_bytes=2 * KB, policy="lru_affinity", expert_bytes_per_layer={0: KB},
+        fixed_bytes_per_token=512,
+    )[0]
+    assert (row.accesses, row.misses) == (8, 5)
+    assert row.model_hit_rate == pytest.approx(3 / 8)
+    assert row.model_bytes_per_token == pytest.approx(1152.0)
+    assert row.hotset_pinned_blocks == 0
+
+
+def test_hotset_pinned_blocks_survive_lru(tmp_path):
+    # expert 0 is the warm-up's only clear winner, then the tail cycles through 1-3 often enough
+    # that plain LRU always throws it away before it is needed again
+    trace = _ids_trace(tmp_path, [0, 1, 2, 3, 0, 1, 2, 0, 0, 0])
+    kwargs = dict(capacity_bytes=2 * KB, expert_bytes_per_layer={0: KB})
+    plain = simulate([trace], policy="lru", **kwargs)[0]
+    pinned = simulate([trace], policy="lru_hotset", **kwargs)[0]
+    assert pinned.model_hit_rate > plain.model_hit_rate
+    assert pinned.hotset_pinned_blocks == 1
+    assert plain.hotset_pinned_blocks == 0
+
+
+def test_expert_usage_counts_only_the_warm_up_prefix():
+    events = [sim.TokenEvent(0, (expert,)) for expert in (0, 0, 0, 1)]
+    counts = sim.expert_usage(events, {0: KB}, 0.5)
+    assert counts == {0: {0: 2}}  # int(4 * 0.5) == 2 events, both expert 0
+
+
+def test_expert_usage_skips_layers_without_geometry():
+    events = [sim.TokenEvent(0, (0,)), sim.TokenEvent(7, (3,))]
+    assert sim.expert_usage(events, {0: KB}, 1.0) == {0: {0: 1}}
+
+
+def test_hotset_pins_split_the_budget_evenly_across_layers():
+    counts = {0: {0: 5, 1: 4}, 1: {0: 5, 1: 4}}
+    pins = sim.hotset_pins(counts, {0: KB, 1: KB}, 4 * KB, pin_fraction=0.5)
+    # half of 4 KiB over two layers is 1 KiB each: exactly the top expert of every layer
+    assert pins == frozenset({(0, 0), (1, 0)})
+
+
+def test_hotset_pins_break_ties_on_the_lower_expert_id():
+    counts = {0: {3: 1, 2: 1, 1: 1, 0: 1}}
+    assert sim.hotset_pins(counts, {0: KB}, 2 * KB, pin_fraction=0.5) == frozenset({(0, 0)})
+
+
+def test_hotset_pins_nothing_when_a_block_cannot_fit_the_pin_budget():
+    counts = {0: {0: 9, 1: 9}}
+    assert sim.hotset_pins(counts, {0: KB}, KB, pin_fraction=0.5) == frozenset()
+
+
+def test_hotset_ignores_layers_the_trace_never_selected():
+    counts = {0: {0: 4}, 9: {3: 4}}
+    assert sim.hotset_pins(counts, {0: KB}, 4 * KB, pin_fraction=1.0) == frozenset({(0, 0)})
+
+
+def test_a_zero_warm_up_makes_hotset_reproduce_lru_exactly(tmp_path):
+    traces = [_ids_trace(tmp_path, [0, 1, 2, 0, 3, 1, 0, 2], task="qa")]
+    plain = simulate(traces, capacity_bytes=2 * KB, policy="lru",
+                     expert_bytes_per_layer={0: KB})[0]
+    learned = simulate(traces, capacity_bytes=2 * KB, policy="lru_hotset",
+                       expert_bytes_per_layer={0: KB}, hotset_warmup=0.0)[0]
+    assert asdict(learned)["model_hit_rate"] == asdict(plain)["model_hit_rate"]
+    assert learned.model_bytes_per_token == plain.model_bytes_per_token
+    assert learned.resident_bytes == plain.resident_bytes
+    assert learned.hotset_pinned_blocks == 0
+
+
+def test_hotset_beats_lru_when_two_tasks_share_one_usage_table(tmp_path):
+    first = _ids_trace(tmp_path, [0, 0, 0, 0], task="doc-qa")
+    second = _ids_trace(tmp_path, [1, 2, 0, 1, 2, 0, 1, 2], task="tamil-qa")
+    plain = simulate([first, second], capacity_bytes=2 * KB, policy="lru",
+                     expert_bytes_per_layer={0: KB}, shared_cache=True)[1]
+    learned = simulate([first, second], capacity_bytes=2 * KB, policy="lru_hotset",
+                       expert_bytes_per_layer={0: KB}, shared_cache=True)[1]
+    assert plain.model_hit_rate == pytest.approx(0.0)
+    assert learned.model_hit_rate == pytest.approx(0.5)
+    assert learned.hotset_pinned_blocks == 2  # expert 0 was hot for the first task only
+
+
+# ------------------------------------------------------------------------ router lookahead
+
+
+def _two_layer_trace(tmp_path):
+    geometry = [
+        ExpertGeometry(0, "blk.0.ffn_gate_exps.weight", 39, 4, KB, KB * 4),
+        ExpertGeometry(1, "blk.1.ffn_gate_exps.weight", 39, 4, KB, KB * 4),
+    ]
+    records = [
+        RoutingRecord(step=0, layer=0, n_tokens=1, n_used=2, ids=(0, 1)),
+        RoutingRecord(step=0, layer=1, n_tokens=1, n_used=2, ids=(1, 2)),
+        RoutingRecord(step=1, layer=0, n_tokens=1, n_used=2, ids=(0, 1)),
+        RoutingRecord(step=1, layer=1, n_tokens=1, n_used=2, ids=(2, 3)),
+    ]
+    return _written(geometry, records, tmp_path / "lookahead.lret")
+
+
+def test_lookahead_reports_both_predictability_ceilings(tmp_path):
+    row = sim.lookahead_stats(_two_layer_trace(tmp_path))
+    assert (row.frames, row.layers) == (2, 2)
+    # layer 1's four picks across two tokens include one expert layer 0 also chose
+    assert (row.cross_layer_hits, row.cross_layer_total) == (1, 4)
+    # against the previous token, three of the four picks were already selected at that layer
+    assert (row.cross_token_hits, row.cross_token_total) == (3, 4)
+    assert row.cross_layer_rate == pytest.approx(0.25)
+    assert row.cross_token_rate == pytest.approx(0.75)
+    assert row.as_row()["model_cross_token_rate"] == pytest.approx(0.75)
+
+
+def test_lookahead_of_a_trace_without_routing_is_zero_not_an_error(tmp_path):
+    trace = _written(
+        [ExpertGeometry(0, "blk.0.ffn_gate_exps.weight", 39, 4, KB, KB * 4)], [],
+        tmp_path / "none.lret",
+    )
+    row = sim.lookahead_stats(trace)
+    assert (row.frames, row.cross_layer_total, row.cross_token_total) == (0, 0, 0)
+    assert (row.cross_layer_rate, row.cross_token_rate) == (0.0, 0.0)
+
+
+def test_token_frames_splits_a_prefill_record_into_one_frame_per_token(tmp_path):
+    trace = _written(
+        [ExpertGeometry(0, "blk.0.ffn_gate_exps.weight", 39, 4, KB, KB * 4)],
+        [RoutingRecord(step=0, layer=0, n_tokens=2, n_used=2, ids=(1, 2, 3, 4))],
+        tmp_path / "prefill.lret",
+    )
+    assert sim.token_frames(trace) == [{0: (1, 2)}, {0: (3, 4)}]
+
+
+def _uniform_baseline_shards(tmp_path):
+    """A two-layer MoE artifact: cross-layer lookahead needs at least two layers to exist."""
+    path = tmp_path / "two-layer.gguf"
+    build_gguf(path, MOE_TENSORS + [
+        ("blk.1.ffn_gate_exps.weight", (16, 16, 4), 39, 4096),
+        ("blk.1.ffn_down_exps.weight", (16, 16, 4), 39, 4096),
+    ], meta=[("gpt-oss.expert_used_count", 4, 2)])
+    return [read_gguf_tensors(path)]
+
+
+def test_uniform_lookahead_sits_at_the_chance_baseline(tmp_path):
+    # top-2 of 4 experts picked at random: a lookahead learns nothing, so both ceilings ~= 0.5
+    shards = _uniform_baseline_shards(tmp_path)
+    row = sim.lookahead_stats(
+        sim.synthesize_trace("doc", shards, tokens=200, model="uniform", seed=11, n_used=2))
+    assert row.layers == 2
+    assert abs(row.cross_layer_rate - 0.5) < 0.08
+    assert abs(row.cross_token_rate - 0.5) < 0.08
+
+
+def test_temporal_routing_is_what_a_next_token_prefetch_could_hit(tmp_path):
+    shards = _uniform_baseline_shards(tmp_path)
+    rows = {
+        model: sim.lookahead_stats(
+            sim.synthesize_trace("doc", shards, tokens=60, model=model, seed=2, n_used=2))
+        for model in ("uniform", "zipf", "task_affine", "temporal")
+    }
+    assert rows["temporal"].cross_token_rate > rows["uniform"].cross_token_rate
+    assert rows["zipf"].cross_layer_rate > rows["uniform"].cross_layer_rate
+
+
+def test_lookahead_summary_groups_by_model_and_by_workload(tmp_path):
+    shards = _moe_shards(tmp_path)
+    rows = [
+        sim.lookahead_stats(
+            sim.synthesize_trace(task, shards, tokens=6, model=model, seed=4, n_used=1))
+        for task in ("document-qa", "lesson-plan")
+        for model in ("uniform", "zipf")
+    ]
+    assert {sim.lookahead_group(row) for row in rows} == {"uniform", "zipf"}
+    assert {sim.lookahead_workload(row) for row in rows} == {"document-qa", "lesson-plan"}
+    by_model = sim.summarize_lookahead(rows)
+    assert sum(v[1] for v in by_model.values()) == sum(r.cross_layer_total for r in rows)
+    assert set(sim.summarize_lookahead(rows, sim.lookahead_workload)) == {
+        "document-qa", "lesson-plan"}
+
+
+def test_lookahead_group_of_a_capture_is_labelled_traced(tmp_path):
+    row = sim.lookahead_stats(_ids_trace(tmp_path, [0, 1], task="document-qa"))
+    assert sim.lookahead_group(row) == "traced"
+    assert sim.lookahead_workload(row) == "document-qa"
+
+
+# --------------------------------------------------------------------------------------- CLI
+
+
+def test_main_defaults_do_not_run_the_hotset_policy(tmp_path, capsys):
+    trace = trace_file(tmp_path / "a.lret", "qa", [0, 1, 2, 0])
+    assert main(["--trace", str(trace), "--capacities", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "lru_hotset" not in out
+    assert "lru_affinity" in out
+
+
+def test_main_prints_hotset_rows_when_named(tmp_path, capsys):
+    trace = trace_file(tmp_path / "a.lret", "qa", [0, 1, 2, 3, 0, 1, 2, 0, 0, 0])
+    assert main(["--trace", str(trace), "--capacities", "0.000002", "--policies",
+                 "lru,lru_hotset"]) == 0
+    out = capsys.readouterr().out
+    assert "lru_hotset" in out
+    assert out.count("lru_affinity") == 0
+
+
+def _comparable(rows):
+    """Cache rows minus the two columns a policy name and a pin table are allowed to change."""
+    return [{k: v for k, v in row.items() if k not in ("policy", "hotset_pinned_blocks")}
+            for row in rows]
+
+
+def test_main_pin_fraction_zero_makes_hotset_print_lru_rows(tmp_path, capsys):
+    trace = trace_file(tmp_path / "a.lret", "qa", [0, 1, 2, 3, 0, 1, 2, 0, 0, 0])
+    plain = tmp_path / "plain.json"
+    pinned = tmp_path / "pinned.json"
+    assert main(["--trace", str(trace), "--capacities", "0.000002", "--policies", "lru",
+                 "--json", str(plain)]) == 0
+    assert main(["--trace", str(trace), "--capacities", "0.000002", "--policies", "lru_hotset",
+                 "--hotset-pin-fraction", "0", "--json", str(pinned)]) == 0
+    assert json.loads(pinned.read_text(encoding="utf-8"))[0]["hotset_pinned_blocks"] == 0
+    assert _comparable(json.loads(pinned.read_text(encoding="utf-8"))) == _comparable(
+        json.loads(plain.read_text(encoding="utf-8")))
+
+
+def test_main_lookahead_prints_both_axes(tmp_path, capsys):
+    gguf = tmp_path / "model.gguf-00002-of-00003.gguf"
+    build_gguf(gguf, MOE_TENSORS, meta=[("gpt-oss.expert_used_count", 4, 2)])
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"files": [{"path": gguf.name, "bytes": gguf.stat().st_size}]}),
+        encoding="utf-8",
+    )
+    assert main([
+        "--manifest", str(manifest), "--synthesize", "document-qa:zipf",
+        "--synthesize", "lesson-plan:temporal", "--capacities", "0.000002",
+        "--policies", "lru", "--lookahead", "--synth-tokens", "8",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "ROUTER-LOOKAHEAD PREDICTABILITY" in out
+    assert "layer->layer" in out and "token->token" in out
+    assert "routing model" in out and "workload" in out
+    assert "zipf" in out and "temporal" in out
+
+
+def test_main_without_lookahead_prints_no_predictability_table(tmp_path, capsys):
+    trace = trace_file(tmp_path / "a.lret", "qa", [0, 1, 0, 1])
+    assert main(["--trace", str(trace), "--capacities", "1", "--policies", "lru"]) == 0
+    assert "ROUTER-LOOKAHEAD" not in capsys.readouterr().out
+

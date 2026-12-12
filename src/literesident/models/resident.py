@@ -9,7 +9,14 @@ from typing import Any
 import psutil
 from pydantic import BaseModel
 
-from literesident.config import BYTES_PER_GB, BackendName, Settings, is_provider_backend
+from literesident.config import (
+    BYTES_PER_GB,
+    BackendName,
+    Settings,
+    external_engine_key,
+    is_external_backend,
+    is_provider_backend,
+)
 from literesident.models.anthropic import AnthropicBackend
 from literesident.models.base import (
     BackendError,
@@ -35,6 +42,7 @@ from literesident.models.context import (
     parse_backend_overflow,
     refit_for_backend_overflow,
 )
+from literesident.models.external_engine import ExternalEngineBackend
 from literesident.models.gemini import GeminiBackend
 from literesident.models.guard import ModelMemoryGuard
 from literesident.models.ollama import OllamaBackend
@@ -55,6 +63,15 @@ class ResidentHealth(BaseModel):
 
 def build_backend(name: BackendName, settings: Settings) -> InferenceBackend:
     """Construct the backend a name selects: a local runtime or a cloud provider."""
+    key = external_engine_key(name)
+    if key is not None:
+        config = settings.backends.external.get(key)
+        if config is None or not config.enabled:
+            raise BackendError(
+                f"external engine {key!r} is not enabled under backends.external in "
+                "config/settings.yaml"
+            )
+        return ExternalEngineBackend(key, config)
     if name == "ollama":
         return OllamaBackend(settings.backends.endpoint(name))
     if name == "llama_cpp_sharded":
@@ -283,6 +300,10 @@ class ResidentModel:
         # iterate _backends, and a cloud endpoint that answers a ping must never be chosen
         # as the resident runtime.
         self._provider_backends: dict[BackendName, InferenceBackend] = {}
+        # An external engine holds local RAM and answers to no fallback, so it is neither of the
+        # two caches above: select_backend() must never choose it as the resident runtime, and the
+        # guard must not treat it as a provider that reserves nothing.
+        self._external_backends: dict[BackendName, InferenceBackend] = {}
         self._ollama_admission_locks: dict[BackendName, asyncio.Lock] = {}
         self._managed_generation_locks: dict[BackendName, asyncio.Lock] = {}
 
@@ -328,6 +349,12 @@ class ResidentModel:
             return self._backends[name]
         if name in self._provider_backends:
             return self._provider_backends[name]
+        if is_external_backend(name):
+            cached = self._external_backends.get(name)
+            if cached is None:
+                cached = build_backend(name, self._settings)
+                self._external_backends[name] = cached
+            return cached
         backend = build_backend(name, self._settings)
         if is_provider_backend(name):
             self._provider_backends[name] = backend
@@ -859,7 +886,11 @@ class ResidentModel:
         return await self._backend(provider).list_models()
 
     async def close(self) -> None:
-        for backend in (*self._backends.values(), *self._provider_backends.values()):
+        for backend in (
+            *self._backends.values(),
+            *self._provider_backends.values(),
+            *self._external_backends.values(),
+        ):
             close = getattr(backend, "close", None)
             if close is not None:
                 await close()

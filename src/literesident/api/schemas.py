@@ -38,6 +38,10 @@ class ChatCompletionRequest(BaseModel):
     thinking: bool | None = None
     stop: str | list[str] | None = None
     attachment_ids: list[str] = Field(default_factory=list, max_length=20)
+    #: Captured, never honoured by the sharded runtime. It exists so a request that expects an
+    #: agent loop can be refused outright when the selected engine does not do tool calling,
+    #: instead of being answered with prose that looks like an answer.
+    tools: list[dict[str, Any]] = Field(default_factory=list, max_length=64)
     knowledge_base_id: str | None = Field(
         default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
     )
@@ -206,6 +210,10 @@ class UIModelEntry(BaseModel):
     #: A profile whose chat template always opens a reasoning block cannot be switched out of it,
     #: so the UI holds the Thinking toggle on instead of offering a choice that changes nothing.
     thinking_locked: bool = False
+    #: Set when a third-party engine on this machine would run the model. The row says so on its
+    #: face because none of the shard telemetry below applies to that path.
+    external_engine: str | None = None
+    runtime_note: str | None = None
 
 
 class ProviderEntry(BaseModel):

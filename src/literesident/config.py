@@ -25,7 +25,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -35,6 +35,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    StringConstraints,
     ValidationError,
     field_validator,
     model_validator,
@@ -58,6 +59,31 @@ BackendName = Literal[
 #: Backends that run a model on this machine. Everything else in :data:`BackendName` is a
 #: cloud provider selected by an API key, and it is never reachable without one.
 LOCAL_BACKEND_NAMES: tuple[str, ...] = ("ollama", "llama_cpp", "llama_cpp_sharded")
+
+#: A profile can name a third-party inference engine that runs on this machine - ``coli serve``,
+#: Magnitude's local server - instead of one of the runtimes above. The prefix keeps such a name
+#: out of :data:`BackendName` while still telling :func:`is_provider_backend` that the weights are
+#: local, so the RAM guard applies to it exactly as it applies to a native load.
+EXTERNAL_ENGINE_PREFIX = "external:"
+_ENGINE_KEY_PATTERN = r"[a-z0-9][a-z0-9._-]{0,31}"
+_EXTERNAL_ENGINE_KEY = re.compile(_ENGINE_KEY_PATTERN)
+
+ExternalEngineName = Annotated[
+    str,
+    StringConstraints(pattern=rf"^{EXTERNAL_ENGINE_PREFIX}{_ENGINE_KEY_PATTERN}$"),
+]
+
+
+def external_engine_key(name: str) -> str | None:
+    """The configured engine id behind an ``external:<id>`` backend name, or None."""
+    if not name.startswith(EXTERNAL_ENGINE_PREFIX):
+        return None
+    key = name[len(EXTERNAL_ENGINE_PREFIX) :]
+    return key if _EXTERNAL_ENGINE_KEY.fullmatch(key) else None
+
+
+def is_external_backend(name: str) -> bool:
+    return external_engine_key(name) is not None
 
 #: Wire protocol a provider speaks. ``openai_compat`` covers every vendor that publishes an
 #: OpenAI-compatible ``/chat/completions`` endpoint, so one adapter serves them all.
@@ -222,6 +248,41 @@ class ShardedLlamaCppEndpointSettings(OpenAiCompatEndpointSettings):
     admission: ShardAdmissionSettings = Field(default_factory=ShardAdmissionSettings)
 
 
+class ExternalEngineLaunchSettings(BaseModel):
+    """How LiteResident may start an engine it owns.
+
+    Nothing is installed, downloaded or looked up on ``PATH``: ``command`` is a path to a file
+    that must already exist, and starting it without that path is refused. Without this section
+    the engine is only connected to, never started.
+    """
+
+    model_config = _FORBID_EXTRA
+
+    command: str = Field(min_length=1)
+    args: tuple[str, ...] = ()
+    cwd: Path | None = None
+    env: dict[str, str] = Field(default_factory=dict)
+    ready_timeout_seconds: float = Field(600.0, gt=0)
+    poll_interval_seconds: float = Field(0.5, gt=0)
+    shutdown_timeout_seconds: float = Field(15.0, gt=0)
+
+
+class ExternalEngineSettings(OpenAiCompatEndpointSettings):
+    """A third-party inference engine running on this machine behind its own HTTP server.
+
+    Off unless ``enabled`` is set, and a profile is reachable only while its engine is. This is
+    deliberately *not* the ``providers.external`` map: those are cloud vendors reached with a key,
+    these are local programs whose weights occupy this laptop's RAM.
+    """
+
+    enabled: bool = False
+    display_name: str = ""
+    #: Tool calling is passed through only when the engine documents it. Otherwise a request that
+    #: carries ``tools`` is refused rather than answered with prose pretending to be a tool loop.
+    supports_tools: bool = False
+    launch: ExternalEngineLaunchSettings | None = None
+
+
 class BackendsSettings(BaseModel):
     model_config = _FORBID_EXTRA
 
@@ -238,6 +299,22 @@ class BackendsSettings(BaseModel):
     llama_cpp_sharded: ShardedLlamaCppEndpointSettings = Field(
         default_factory=ShardedLlamaCppEndpointSettings
     )
+    #: Engine id -> endpoint. Empty by default, so an unconfigured build cannot reach one.
+    external: dict[str, ExternalEngineSettings] = Field(default_factory=dict)
+
+    @field_validator("external")
+    @classmethod
+    def external_keys_are_addressable(cls, value: dict[str, ExternalEngineSettings]):
+        for key in value:
+            if not _EXTERNAL_ENGINE_KEY.fullmatch(key):
+                raise ValueError(
+                    f"backends.external key {key!r} must be lowercase letters, digits, "
+                    ". _ or -, at most 32 characters"
+                )
+        return value
+
+    def enabled_external(self) -> dict[str, ExternalEngineSettings]:
+        return {key: cfg for key, cfg in self.external.items() if cfg.enabled}
 
     def endpoint(self, name: BackendName) -> BackendEndpointSettings:
         return getattr(self, name)
@@ -464,8 +541,12 @@ class ProvidersSettings(BaseModel):
 
 
 def is_provider_backend(name: str) -> bool:
-    """True when a backend name selects a cloud provider rather than local compute."""
-    return name not in LOCAL_BACKEND_NAMES
+    """True when a backend name selects a cloud provider rather than local compute.
+
+    An ``external:<id>`` engine runs here, so it is not a provider: it pays the RAM guard, and
+    the guard's provider exemption must never reach it.
+    """
+    return name not in LOCAL_BACKEND_NAMES and not is_external_backend(name)
 
 
 class ResidentModelSettings(BaseModel):
@@ -779,8 +860,25 @@ class Settings(BaseModel):
 
     def endpoint(self, name: BackendName) -> BackendEndpointSettings:
         """The endpoint settings for any backend, local or cloud."""
+        key = external_engine_key(name)
+        if key is not None:
+            engine = self.backends.external.get(key)
+            if engine is None or not engine.enabled:
+                raise ValueError(
+                    f"external engine {key!r} is not enabled under backends.external in "
+                    "config/settings.yaml"
+                )
+            return engine
         provider = self.providers.get(name)
         return provider if provider is not None else self.backends.endpoint(name)
+
+    def external_engine(self, name: str) -> ExternalEngineSettings | None:
+        """The enabled engine config behind an ``external:<id>`` name, or None."""
+        key = external_engine_key(name)
+        if key is None:
+            return None
+        engine = self.backends.external.get(key)
+        return engine if engine is not None and engine.enabled else None
 
     def provider_api_key(self, name: str) -> str | None:
         """The resolved key for a provider, or None when no key is configured.

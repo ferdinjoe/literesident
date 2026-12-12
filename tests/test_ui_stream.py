@@ -974,6 +974,13 @@ def test_every_local_menu_row_advertises_the_cpu_runtime_it_runs_on():
     assert "model.label.includes" not in local, "the row text is not keyed off a display name"
     shard_line = "const runtime = model.backend === 'llama_cpp_sharded'"
     assert shard_line in local, "the shard provenance line still distinguishes the backends"
+    # An enabled external engine replaces the shard claim with its own label, because the
+    # sentence "Native layer shards" would be false for it.
+    assert "const external = model.external_engine" in local
+    assert "External engine (${model.external_engine})" in local
+    assert "&& !external" in local, "the native shard text is suppressed for an engine row"
+    badge_text = html.split("$('#modelBadge').textContent =", 1)[1].split(";", 1)[0]
+    assert "selected?.external_engine ? 'External'" in badge_text
 
 
 def test_connect_panel_offers_a_form_for_a_vendor_settings_yaml_does_not_list():
