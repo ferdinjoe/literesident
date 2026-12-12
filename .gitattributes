@@ -1,4 +1,6 @@
 * text=auto eol=lf
+# cmd.exe mis-parses labels and GOTO in an LF-only batch file, so the setup launcher stays CRLF.
+*.bat text eol=crlf
 *.png binary
 *.jpg binary
 *.jpeg binary
