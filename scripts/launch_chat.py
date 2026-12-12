@@ -94,6 +94,13 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
         process.wait()
 
 
+def venv_launcher(root: Path = ROOT) -> Path:
+    """The console script inside this project's venv, wherever this OS puts it."""
+    if os.name == "nt":
+        return root / ".venv" / "Scripts" / "literesident.exe"
+    return root / ".venv" / "bin" / "literesident"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start LiteResident and open its chat UI.")
     parser.add_argument("--port", type=int, default=7777)
@@ -103,9 +110,8 @@ def main() -> int:
     if probe(args.port):
         missing = broken_assets(args.port)
         if missing:
-            binary = "literesident.exe" if os.name == "nt" else "literesident"
             keep = (
-                f"{ROOT / '.venv' / 'Scripts' / binary} serve --host 127.0.0.1 "
+                f"{venv_launcher()} serve --host 127.0.0.1 "
                 f"--port {args.port + 1}"
             )
             print(
@@ -132,7 +138,7 @@ def main() -> int:
     env = os.environ.copy()
     env["LITERESIDENT__RESIDENT_MODEL__MODEL_NAME"] = "qwen38-27b-cpu"
     env["LITERESIDENT__RESIDENT_MODEL__FALLBACK_BACKEND"] = "none"
-    executable = ROOT / ".venv" / "Scripts" / "literesident.exe"
+    executable = venv_launcher()
     process = subprocess.Popen(
         [
             str(executable),

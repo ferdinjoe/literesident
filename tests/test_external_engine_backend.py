@@ -9,6 +9,7 @@ answer from it says so, and a request it cannot honour fails instead of being re
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -36,6 +37,27 @@ def collect(stream):
         return [event async for event in stream]
 
     return asyncio.run(run())
+
+
+BYTES_PER_GB = 1024**3
+
+
+@pytest.fixture(autouse=True)
+def _free_ram_is_not_a_machine_variable(monkeypatch):
+    """The 12.9 GiB engine profile must be judged against a pinned reading, not this laptop's.
+
+    Without it the suite passes only while nothing is loaded: a resident model on the same machine
+    drops free RAM below the projection and two policy tests fail on the developer's memory state.
+    """
+    monkeypatch.setattr(
+        "literesident.models.guard.psutil.virtual_memory",
+        lambda: SimpleNamespace(
+            available=24 * BYTES_PER_GB,
+            used=8 * BYTES_PER_GB,
+            total=32 * BYTES_PER_GB,
+            percent=25.0,
+        ),
+    )
 
 
 def engine_config(**overrides):

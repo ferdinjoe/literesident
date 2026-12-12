@@ -2,7 +2,70 @@
 
 For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [LinkedIn](https://www.linkedin.com/in/ferdinjoe/) · Email: ferdinjoe@gmail.com
 
-LiteResident is a local-first, CPU-only inference service for Windows. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine.
+LiteResident is a local-first, CPU-only inference service for Windows, and Windows is the only place it has been run and measured. Every registered chat model runs through a managed, patched llama.cpp runtime that streams dense transformer-layer GGUF shards through a bounded Windows mmap window. LiteResident adds RAM admission checks, complete streaming generation, context budgeting, incomplete-answer recovery, telemetry, a bundled chat UI, local file and knowledge-base retrieval with cited answers, a CLI, and an OpenAI-compatible API. Optional cloud providers (OpenAI, Anthropic, Google Gemini, Alibaba Cloud Model Studio, DeepSeek, Mistral, Groq, xAI, OpenRouter) are contacted only when their API key exists in `.env`, and a vendor that is not in that list can be connected from the chat UI at runtime. The default Qwen3.8 27B Q2 profile is tuned for a 32 GB machine. [Installing on Linux and cloud servers](#installing-on-linux-and-cloud-servers) covers the parts of the service that run there unchanged and the native runtime that does not.
+
+## Table of contents
+
+- [What makes it different](#what-makes-it-different)
+- [New in the 2026-12-09 build: Param2-17B-A2.4B-Thinking](#new-in-the-2026-12-09-build-param2-17b-a24b-thinking)
+- [New in this build: tooling that can say no (2026-12-08)](#new-in-this-build-tooling-that-can-say-no-2026-12-08)
+- [New in the 2026-12-07 build: three more Ollama models (gpt-oss, DeepSeek-R1, Nemotron)](#new-in-the-2026-12-07-build-three-more-ollama-models-gpt-oss-deepseek-r1-nemotron)
+- [New in the 2026-12-06 build: Qwen4-35B-A3B](#new-in-the-2026-12-06-build-qwen4-35b-a3b)
+- [Current status](#current-status)
+- [Features in this version](#features-in-this-version)
+  - [Chat UI (bundled, no build step, no CDN)](#chat-ui-bundled-no-build-step-no-cdn)
+  - [Models, backends, and sharding](#models-backends-and-sharding)
+  - [RAM safety](#ram-safety)
+  - [Complete answers](#complete-answers)
+  - [Local retrieval and grounding](#local-retrieval-and-grounding)
+  - [Cloud models (optional, key-gated)](#cloud-models-optional-key-gated)
+  - [API, CLI, and scripts](#api-cli-and-scripts)
+  - [Telemetry](#telemetry)
+  - [Benchmarks and analysis](#benchmarks-and-analysis)
+  - [Verification](#verification)
+- [Model files and generated shards are not included](#model-files-and-generated-shards-are-not-included)
+- [Requirements](#requirements)
+- [Target architecture](#target-architecture)
+- [Project layout](#project-layout)
+- [Windows setup](#windows-setup)
+  - [1. Install Python dependencies](#1-install-python-dependencies)
+  - [2. Obtain source GGUF blobs](#2-obtain-source-gguf-blobs)
+  - [3. Build the native sharded runtime](#3-build-the-native-sharded-runtime)
+  - [4. Generate native runtime sidecars](#4-generate-native-runtime-sidecars)
+  - [5. Start the chat](#5-start-the-chat)
+  - [No whole-model fallback](#no-whole-model-fallback)
+  - [Verified Qwen3.8 CPU profile](#verified-qwen38-cpu-profile)
+- [Installing on Linux and cloud servers](#installing-on-linux-and-cloud-servers)
+  - [What runs on Linux, and what refuses](#what-runs-on-linux-and-what-refuses)
+  - [1. Install the service](#1-install-the-service)
+  - [2. Give it models Linux can serve](#2-give-it-models-linux-can-serve)
+  - [3. Replace the RAM figures with this machine's real ones](#3-replace-the-ram-figures-with-this-machines-real-ones)
+  - [4. Reach the service from your own machine](#4-reach-the-service-from-your-own-machine)
+  - [5. Run it as a service, or in a container](#5-run-it-as-a-service-or-in-a-container)
+  - [AWS, Alibaba Cloud and Azure](#aws-alibaba-cloud-and-azure)
+  - [What a Linux port of native sharding would need](#what-a-linux-port-of-native-sharding-would-need)
+- [Supported native-sharded model profiles](#supported-native-sharded-model-profiles)
+  - [Installed models intentionally not registered](#installed-models-intentionally-not-registered)
+- [Run](#run)
+  - [Local chat UI](#local-chat-ui)
+  - [Attachments and knowledge bases](#attachments-and-knowledge-bases)
+  - [Cloud provider models (optional)](#cloud-provider-models-optional)
+  - [Use with Qoder](#use-with-qoder)
+  - [OpenAI-compatible request](#openai-compatible-request)
+- [Tests](#tests)
+- [Benchmark](#benchmark)
+- [Performance profiling and performance-reality checks](#performance-profiling-and-performance-reality-checks)
+  - [Cross-engine head-to-head (opt-in, endpoints only)](#cross-engine-head-to-head-opt-in-endpoints-only)
+  - [Serving a model from a third-party engine (opt-in, off by default)](#serving-a-model-from-a-third-party-engine-opt-in-off-by-default)
+- [Rolling external memory](#rolling-external-memory)
+  - [Whole-model Qwen3.8 baseline — before native sharding](#whole-model-qwen38-baseline--before-native-sharding)
+- [Native runtime sharding](#native-runtime-sharding)
+- [Shard inventory and simulation](#shard-inventory-and-simulation)
+- [RAM safety and telemetry](#ram-safety-and-telemetry)
+- [Security hardening](#security-hardening)
+- [Connecting a model — sample code](#connecting-a-model--sample-code)
+- [Assumptions and limits](#assumptions-and-limits)
+- [Model references](#model-references)
 
 ## What makes it different
 
@@ -247,7 +310,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 
 ### Verification
 
-- **923 passed, 1 skipped in 175.57 s** offline by default, with Ruff clean across `src`, `tests`, `scripts`, and `examples`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off. The 2026-12-12 cross-engine work added 37: 13 benchmark-harness tests that mock an OpenAI-compatible endpoint, and 24 opt-in external-engine tests that prove a named engine never joins the local rotation, never inherits the RAM guard's provider exemption, and is refused rather than rerouted when disabled. Twenty-four more landed on the expert-cache simulator with its `lru_hotset` policy and `--lookahead` ceilings, taking that file from 50 tests to 74.
+- **938 passed, 1 skipped in 150.25 s** offline by default, with Ruff clean across `src`, `tests`, `scripts`, and `examples`; provider traffic is mocked, so no test needs a key or reaches a vendor. The 2026-12-08 tooling added 125 of them: 33 window-admission, 21 shard-warm-up, 21 artifact-migration, and 50 expert-cache-simulator tests. Twenty more landed with the 2026-12-09 Param2 build, three of them on the two bugs that build fixed: one resident test that a locked profile's budget is a floor, one performance test that a warm read the clock cannot time is labelled rather than formatted, and one browser scenario that the page sends `thinking: true` for a locked model while the user's toggle stays off. The 2026-12-12 cross-engine work added 37: 13 benchmark-harness tests that mock an OpenAI-compatible endpoint, and 24 opt-in external-engine tests that prove a named engine never joins the local rotation, never inherits the RAM guard's provider exemption, and is refused rather than rerouted when disabled. Twenty-four more landed on the expert-cache simulator with its `lru_hotset` policy and `--lookahead` ceilings, taking that file from 50 tests to 74. The PDF export added 14 more: 12 in [tests/test_pdf_documentation.py](tests/test_pdf_documentation.py) over the deterministic Markdown renderer, the dry-run plan and the browser lookup, and 2 browser scenarios in [tests/test_ui_stream.py](tests/test_ui_stream.py) that drive the print document through a Node `vm` harness to prove model output is escaped and that a still-streaming answer is never exported. Two external-engine tests also stopped depending on how much RAM happened to be free on the machine running them, so the suite is green with a model loaded and with none. One launcher test pins the venv console script per platform, because the Linux commands in this README print that path.
 - The UI is checked at both 1280×800 and 390×844, and every browser-rendered flow above was driven in a real browser against the running server.
 
 ## Model files and generated shards are not included
@@ -266,6 +329,7 @@ Everything below is reachable in this build. `src/literesident/{cache,packs,rout
 ## Requirements
 
 - Windows 10/11 x64 is the verified platform; Python 3.11 or newer is required.
+- A Linux host — physical, VM, or container — runs the service, but not the native sharded runtime. See [Installing on Linux and cloud servers](#installing-on-linux-and-cloud-servers).
 - Install Git, CMake 3.14 or newer, and Visual Studio 2022 or newer with **Desktop development with C++** to build the native runtime.
 - Ollama is optional for LiteResident inference. It can supply installed GGUF blobs and remains the documented direct-Qoder backend.
 - **32 GB RAM is recommended** for the 27B Q2 profile. The conservative runtime projection remains 11.5 GB plus a 2 GB free-memory reserve.
@@ -504,6 +568,168 @@ Benchmark a thread count without changing the saved defaults:
 
 Unload other models first and stop the benchmark if Windows becomes unresponsive or memory pressure rises. The first request after unloading can take several minutes because the native process must start and evaluate the prompt. LiteResident preloads a cold model under the RAM guard, shares that startup between concurrent requests, serializes access to the single native process, allows 900 seconds for startup or prompt evaluation, and then uses the normal 300-second inter-event timeout. Update the configured projection only after observing peak process working set in clean runs. `qwen3.5:4b` remains the lighter option; Qwen3.8-27B is not a small permanent-resident model.
 
+## Installing on Linux and cloud servers
+
+**The service runs on Linux. The native sharded runtime does not, and it refuses instead of answering badly.** Nothing in this section has been measured: no Linux host, container or cloud region has been run from this machine, so every token, byte and second quoted anywhere else in this README belongs to one 32 GB Windows laptop. What follows is what the code does, with the line that decides it, so a Linux deployment can be planned without inheriting a Windows number as if it were a promise.
+
+### What runs on Linux, and what refuses
+
+| Piece | Behaviour on Linux | Decided at |
+| --- | --- | --- |
+| API, chat UI, CLI, conversations, usage ledger | Runs unchanged. All nine dependencies in `requirements.txt` are pure Python and `requires-python` is `>=3.11`. | [pyproject.toml:10](pyproject.toml#L10) |
+| Deterministic document parsing, knowledge bases, retrieval, rolling external memory, RAM guard, shard inventory, shard simulation, the offline test suite | Runs unchanged. The guard reads `psutil.virtual_memory().available`, which is portable, and the memory-file lock takes the `fcntl` branch instead of `msvcrt`. | [src/literesident/models/guard.py:54](src/literesident/models/guard.py#L54), [src/literesident/memory/rolling_memory.py:89](src/literesident/memory/rolling_memory.py#L89) |
+| Cloud provider profiles (`@openai:…`, `@dashscope:…`, `@deepseek:…`, seven more) | Runs unchanged - HTTPS plus a key in `.env`. This is the one path that has a vendor-side SLA, so it is the least surprising first answer on a server. | [config/settings.yaml:120](config/settings.yaml#L120) |
+| An engine profile (`backend: external:<id>`) serving a Linux `llama-server`, vLLM, or Ollama's `/v1` | Runs unchanged. Only the Windows process-group flag is platformed in the spawn. | [src/literesident/models/external_engine.py:179](src/literesident/models/external_engine.py#L179) |
+| The sixteen registered native-sharded GGUF profiles | **Refused.** `ping()` returns `native runtime sharding currently requires Windows x64` before it even looks for the executable, so the resident path fails closed instead of quietly running a whole model. | [src/literesident/models/sharded_llama_cpp.py:344](src/literesident/models/sharded_llama_cpp.py#L344) |
+| `scripts/build_sharded_llama_cpp.py` | **Refused** before it touches CMake: "This helper supports Windows with CMake and MSVC only." | [scripts/build_sharded_llama_cpp.py:442](scripts/build_sharded_llama_cpp.py#L442) |
+| Windows CIM hardware inventory, the PDH clock, the low-I/O migration priority | Reported unavailable, never emulated. `/v1/status` and the profiling pages carry those fields as unavailable on Linux. | [src/literesident/performance/hardware.py:161](src/literesident/performance/hardware.py#L161), [src/literesident/performance/clock.py:37](src/literesident/performance/clock.py#L37) |
+
+Two declarations fix the shape of a Linux deployment. `resident_model.backend` and `deep_model.backend` are typed `Literal["llama_cpp_sharded"]` ([src/literesident/config.py:555](src/literesident/config.py#L555), [src/literesident/config.py:586](src/literesident/config.py#L586)), so configuration cannot repoint the resident profile at another local runtime; and the registry rejects any model entry that names a local backend other than the sharded one ([src/literesident/models/registry.py:162](src/literesident/models/registry.py#L162)). Startup does not preload, and the only native call made during boot is wrapped so it cannot fail the process ([src/literesident/api/app.py:385](src/literesident/api/app.py#L385)), so the service comes up healthy on Linux and answers from engines and providers, while a request that names a sharded profile returns the refusal above with its `runtime_note`. Choosing an engine or cloud profile in the chat UI is sticky - the browser remembers it - so the composer works without you touching the default.
+
+### 1. Install the service
+
+```bash
+git clone https://github.com/ferdinjoe/literesident.git
+cd literesident
+python3.11 -m venv .venv          # any 3.11+ interpreter your distro ships
+. .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+```
+
+`scripts/launch_chat.py` resolves the venv console script for the running OS ([scripts/launch_chat.py:97](scripts/launch_chat.py#L97)), so `python scripts/launch_chat.py --port 7777` is the same command on both platforms. On a headless server `webbrowser.open()` has no browser to hand and returns quietly; the service still starts, and step 4 gets you a page.
+
+Skip steps 2-4 of [Windows setup](#windows-setup) on Linux. The build helper refuses there, and the sidecar generator exists only to feed it. `.env.example` was written on Windows: it selects `qwen38-27b-cpu`, whose profile is one of the sixteen that refuse, and `backends.llama_cpp_sharded.executable` still names a `.exe`. Either edit them or point `LITERESIDENT_SETTINGS` at a Linux-specific YAML - settings are found by walking up from the working directory, and that variable overrides the walk ([src/literesident/config.py:990](src/literesident/config.py#L990)).
+
+### 2. Give it models Linux can serve
+
+An engine you run yourself, such as a Linux `llama-server` or Ollama's OpenAI-compatible endpoint:
+
+```yaml
+# config/settings.yaml
+backends:
+  external:
+    local_llama:
+      base_url: http://127.0.0.1:8080/v1
+      display_name: Local llama-server
+      enabled: true
+      process_names: [llama-server]   # so peak working set is measured over the engine's tree
+      supports_tools: false           # tool calls stay refused until the engine proves them
+      launch:
+        command: /usr/local/bin/llama-server   # absolute path to a file that exists
+        args: ["-m", "/srv/models/model.gguf", "--host", "127.0.0.1", "--port", "8080"]
+        ready_timeout_seconds: 600
+```
+
+```yaml
+# config/models.yaml
+models:
+  local-llama-profile:
+    backend: "external:local_llama"
+    estimated_ram_gb: 12.9            # required in practice: the guard refuses rather than assuming 0
+    context_tokens: 4096
+```
+
+`launch` is optional; without it the engine must already be running and a request that finds it down fails rather than reaching for another model. The RAM guard treats this path exactly like a native load - tests pin the projected figure, not just the verdict - so the `estimated_ram_gb` you declare is the number that gets enforced.
+
+A cloud vendor needs no engine at all, only a key:
+
+```bash
+echo 'DASHSCOPE_API_KEY=sk-…' >> .env      # or OPENAI_/ANTHROPIC_/GEMINI_/DEEPSEEK_/MISTRAL_/GROQ_/XAI_/OPENROUTER_
+```
+
+Then add a profile whose `backend` is that provider name, or connect a vendor that is not authored yet from the chat UI's Connect panel, which needs no config edit and no restart ([Cloud provider models (optional)](#cloud-provider-models-optional)).
+
+### 3. Replace the RAM figures with this machine's real ones
+
+`hardware` is static configuration, not detection. The repository default describes the 32 GB laptop it was written on: `total_ram_gb: 32`, `reserved_system_ram_gb: 8`, `max_model_ram_gb: 20`, `cpu_threads: 16`, `min_free_after_load_gb: 2`. On a 4 GB VM that is a budget nobody checked, and the guard's model budget is `min(max_model_ram_gb, total_ram_gb - reserved_system_ram_gb)` ([src/literesident/config.py:144](src/literesident/config.py#L144)), so a wrong `total_ram_gb` makes every admission decision wrong in the same direction. Read the host instead of guessing:
+
+```bash
+free -g | awk '/^Mem:/ {print "total_ram_gb: " $2}'
+nproc                                   # cpu_threads
+```
+
+The validator refuses a budget that does not fit beside the reserve, so an inconsistent block fails at load with both numbers in the message rather than at the first request.
+
+### 4. Reach the service from your own machine
+
+The default bind is `127.0.0.1:8000` (`api.host`, `api.port`). Keep it, and use a tunnel:
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 ubuntu@your-host
+```
+
+Opening the port to a network is a different decision, and the app is built to make it deliberate rather than accidental. There is no TLS anywhere in this repository, so a remote client reaches it through your own nginx or Caddy, or through a tunnel, not over a bare public socket. The `Host` check in [src/literesident/api/hardening.py:75](src/literesident/api/hardening.py#L75) accepts loopback and the bind host; a browser that arrives at a machine name or a tunnel hostname is refused `host_not_allowed` until you list it:
+
+```yaml
+api:
+  host: 0.0.0.0
+  allowed_hosts: [litewriter.internal]   # widens the DNS-rebinding surface; keep it to names you own
+```
+
+That list is bare hostnames only - `normal_allowed_hosts` rejects a scheme, a path or whitespace in an entry ([src/literesident/config.py:678](src/literesident/config.py#L678)) - and the check runs only on requests carrying browser markers. A client library without them is unaffected, which is why `curl` works and a misnamed browser tab does not.
+
+### 5. Run it as a service, or in a container
+
+No Dockerfile, compose file, systemd unit or CI workflow is tracked in this repository, so both blocks below are starting points to paste, not files you can copy out of the tree.
+
+```ini
+# /etc/systemd/system/literesident.service
+[Unit]
+Description=LiteResident CPU inference service
+After=network-online.target
+
+[Service]
+User=literesident
+WorkingDirectory=/srv/literesident        # settings.yaml is found by walking up from here
+Environment=LITERESIDENT_SETTINGS=/srv/literesident/config/settings.yaml
+ExecStart=/srv/literesident/.venv/bin/literesident serve --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ReadWritePaths=/srv/literesident/data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`data/` is written - indexes, knowledge bases, transcripts, logs, the usage ledger - so the unit needs it on a filesystem that persists and the service account needs write access to it.
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /srv/literesident
+COPY . .
+RUN pip install --no-cache-dir -e .
+EXPOSE 8000
+CMD ["literesident", "serve", "--host", "127.0.0.1", "--port", "8000"]
+```
+
+A container that must talk to an engine on the host needs the host's loopback: run it with `--network=host`, or move the engine into the same compose service and change `base_url` accordingly. Publish a port only if you also set `api.allowed_hosts` for the hostname browsers will use.
+
+### AWS, Alibaba Cloud and Azure
+
+All three are the same Linux VM with vendor-specific plumbing, and in every one of them the honest plan is: keep `data/` on a durable volume, bind loopback, terminate TLS at your own proxy, and put the API keys in the vendor's secret store rather than in an image or a YAML file.
+
+**AWS EC2 / ECS.** An Ubuntu 24.04 or Amazon Linux 2023 AMI gives you a 3.11+ interpreter (`dnf install python3.11` on AL2023). Size the instance from the model's RAM figure, not from its disk size - and note that no throughput on any instance type has been measured here. On ECS, `data/` cannot live in the task's ephemeral layer: mount EFS on the task and point `paths.*` at it. Inject keys with a `secrets` entry pointing at Secrets Manager or SSM, since `.env` is read from the project root and an image layer is not where a key belongs. A container health check can use `GET /health`, whose `backends` map names each reachable runtime and carries its error text, which is how you can tell a Linux deployment that has lost its engine from one that is merely idle.
+
+**Alibaba Cloud ECS / Container Service.** Same install. Alibaba Cloud Model Studio needs no port, no engine and no disk: `providers.dashscope.base_url` is already `https://dashscope.aliyuncs.com/compatible-mode/v1` and the key variable is `DASHSCOPE_API_KEY` ([config/settings.yaml:136](config/settings.yaml#L136)), so a small ECS instance is enough to front it, and the RAM guard's remote-model path applies to it like any other vendor.
+
+**Azure Virtual Machines / Container Apps.** A DSM Ubuntu or Azure Linux image, same steps. Azure Container Apps gets the image from ACR and the keys from Key Vault as a named-registry/secret volume; keep `ingress.external` off and put APPGateway or a reverse proxy in front so TLS is not terminated on the app process. Container Apps' ephemeral storage is not a home for `data/`; mount an Azure Files volume for it or accept that knowledge bases rebuild on the next start.
+
+**Anywhere else** (Hetzner, GCP, a Raspberry Pi 5, a home server): the constraints are the same three - real `hardware` figures, persistent `data/`, and a proxy you control for TLS.
+
+### What a Linux port of native sharding would need
+
+This is not a configuration change, and nothing below has been attempted or measured. The mechanism is Windows-specific down to the syscall names:
+
+- The patched loader throws on the POSIX branch rather than mapping placeholders: `native/llama-cpp-sharding.patch:413` raises `runtime GGUF sharding is only implemented for Windows placeholders` ([native/llama-cpp-sharding.patch:413](native/llama-cpp-sharding.patch#L413)).
+- The counters the shard pages and the UI hang on come from `llama_mmap::shard_stats()`, whose entire body sits inside `#ifdef _WIN32`, so a POSIX build would return zeroes rather than numbers ([native/llama-cpp-sharding.patch:895](native/llama-cpp-sharding.patch#L895)). The fork pads to `GetSystemInfo().dwAllocationGranularity` ([native/llama-cpp-sharding.patch:456](native/llama-cpp-sharding.patch#L456)) while the backend that accepts a sidecar set demands a plain 64 KiB multiple ([src/literesident/models/sharded_llama_cpp.py:655](src/literesident/models/sharded_llama_cpp.py#L655)) - and Python's own `mmap.ALLOCATIONGRANULARITY`, the constant the portable shard reader aligns to, is 4096 on this host ([src/literesident/models/sharding/storage.py:122](src/literesident/models/sharding/storage.py#L122)).
+- The runtime is pinned to a capability string the client checks exactly: `windows-native-layer-stream-v1` ([src/literesident/models/sharded_llama_cpp.py:1132](src/literesident/models/sharded_llama_cpp.py#L1132), [src/literesident/ui/app.js:190](src/literesident/ui/app.js#L190)), so a POSIX build needs its own capability, shard-status route and window accounting before the UI would trust it.
+- Only Windows `.exe`/`.dll` binaries are tracked under `native/bin/`, and the build helper requires MSVC.
+
+Until that port exists, the Linux deployment described in this section is the supported one: LiteResident's guard, streaming controller, retrieval, memory and UI in front of an engine or a vendor.
+
 ## Supported native-sharded model profiles
 
 The local Ollama capability audit on 2026-11-28 found 14 installed names in 13 unique manifests. Eleven text-chat profiles that expose both completion and tools were registered in `config/models.yaml`; the 2026-11-29 addition of `llama3.1:8b-instruct-q6` brought the local store to 15 installed names in 14 unique manifests, the 2026-12-06 direct-GGUF import of `qwen4-35b-a3b-cpu` brought it to 16 installed names in 15 unique manifests across twelve registered profiles, the 2026-12-07 Ollama pulls of `gpt-oss:20b`, `deepseek-r1:14b`, and `nemotron-mini:4b` brought it to 19 installed names in 18 unique manifests across fifteen registered profiles, and the 2026-12-09 direct-GGUF import of `param2-17b-a2-4b-cpu` brought it to **20 installed names in 19 unique manifests across sixteen registered profiles**. Every profile uses a 4,096-token context except `qwen4-35b-a3b-cpu`, whose profile carries 32,768; all use `num_gpu 0`, temperature `0.7`, top-p `0.8`, top-k `20`, a 512-token default answer budget, and thinking disabled, apart from the two reasoning profiles below. Thread counts come from `hardware.cpu_threads` (16) except `qwen4-35b-a3b-cpu`, whose profile pins 10. The default remains `qwen38-27b-cpu`.
@@ -615,6 +841,15 @@ Conversations and UI settings are stored in this browser's `localStorage`; they 
 That page also holds **Add an external cloud model**, which connects a vendor that `config/settings.yaml` does not list without editing a file or restarting. Give it a display name, a base URL, the protocol (`openai_compat`, `anthropic`, or `gemini`), and the model ids your key serves; each id immediately joins the model picker as `@vendor:model-id` and is sent to that endpoint verbatim, so no model name is ever invented. **Test** calls the vendor's own model list, **Use first model** selects it, and **Remove** forgets it. The endpoint, protocol and ids persist to `data/external_providers.json`, which is Git-ignored — **a key is never written there**: a pasted key lives only in the running process and is cleared from the input box the moment the server accepts it, so it appears in no response body, no log, and no file. To keep one across restarts, leave the key box empty and put the proposed `EXTERNAL_<VENDOR>_KEY` variable in `.env`, exactly like the nine authored vendors. `https://` is required for anything that is not this machine, a key embedded in the URL is refused, and up to 8 vendors of 12 model ids each are accepted. Remote models stay outside the RAM guard because nothing is allocated locally.
 
 **Usage & models** in the sidebar (also `/#usage` or the chart icon in the top bar) opens a separate page that lists every registered model with its install, load, and backend status, and counts tokens consumed. Period tabs cover today, the last 7 days, the last 30 days, and all time, with input, output, and total token cards, a 30-day daily chart, and a per-model breakdown. Counts include each automatic continuation segment because every segment is a separate request; estimated tokenizer counts are marked with `~`. The server appends one line per completed generation to `data/logs/usage_ledger.jsonl`, so totals survive restarts. A failed ledger write is logged and never fails the answer.
+
+**Save as PDF** is the third icon under every assistant answer, beside copy and regenerate. It opens the browser's own **Save as PDF** in a print view built for one page of A4: the answer, the question it answers, the model label, the token/tok-per-second/RAM footer, any reasoning the model exposed, and the cited sources. Nothing is uploaded and no library is added — the document is rendered in the page from the same escaping Markdown renderer used to display the answer, so model output can never arrive as markup, and the browser does the PDF encoding. A partial or still-streaming answer is refused with a toast instead of exported half-written.
+
+The whole repository documentation prints the same way through `scripts\build_pdf_documentation.py`, which renders `README.md` plus every `docs\*.md` into one chaptered PDF with a cover and contents, using only a browser already installed (Edge, Chrome or Chromium, found by absolute Windows, Linux or macOS path, never downloaded). Dry run is the default and prints the chapters, the rendered size, and the exact browser command; `--build` is what writes the file. Markdown is parsed by local deterministic rules and every byte is escaped before it reaches HTML, so the pipeline has no dependency, no network step, and no model in it. On Linux, run it as `.venv/bin/python scripts/build_pdf_documentation.py --build`; the rendering side is the same pure Python.
+
+```powershell
+scripts\build_pdf_documentation.py                                  # plan only, writes nothing
+scripts\build_pdf_documentation.py --build --output docs\LiteResident-documentation.pdf
+```
 
 ### Attachments and knowledge bases
 
@@ -828,7 +1063,7 @@ The token values above illustrate the schema; real values come from the backend 
 .\.venv\Scripts\python.exe -m ruff check src scripts tests
 ```
 
-The default suite is offline and uses mocked transports. Current verification is **923 passed, 1 skipped in 175.57 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 13 cross-engine benchmark tests that mock an OpenAI-compatible endpoint and prove the cold/warm filter and the alternating order, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 49 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 74 expert-cache-simulator tests — 50 of those from 2026-12-08, with 24 more for the `lru_hotset` pin policy and the `--lookahead` ceilings — plus 24 external-engine tests that keep a named engine out of the local rotation, charge it the RAM guard the native path pays, and refuse a profile whose engine is disabled instead of silently rerouting it. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `tests`, `scripts`, and `examples`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
+The default suite is offline and uses mocked transports. Current verification is **938 passed, 1 skipped in 150.25 s**, including 55 resident orchestration tests, 18 context-budgeting tests, 27 document-extraction and retrieval tests, 22 knowledge/attachment API tests, 59 focused rolling-memory tests, 47 performance-profiling tests that cover the cache-state probe, the paired planner and scorer, the bottleneck classifier and the context optimizer, 13 cross-engine benchmark tests that mock an OpenAI-compatible endpoint and prove the cold/warm filter and the alternating order, 6 usage-ledger tests, 3 usage-endpoint tests, 10 native-runtime recovery tests, 34 provider tests that cover the `@provider:model-id` grammar, the separation of provider backends from the local rotation, the remote exemption in the RAM guard, preload refusal, and the catalogue endpoint, 16 external-provider tests that connect a vendor through the API and then prove the pasted key reaches no response body, no log, and no byte on disk while the endpoint, protocol and model ids do survive a restart, 51 deterministic browser-protocol tests that replay attachment and knowledge-base grounding, drive the cloud picker through a Node `vm` harness, hold a locked-thinking profile's request flag against the user's toggle, build the per-answer print document through the same escaping renderer, and guard the picker, model-menu and Connect-panel geometry inside desktop and phone viewports, 12 PDF-documentation tests over the local Markdown renderer, the dry-run plan and the installed-browser lookup across Windows, Linux and macOS paths, one launcher test that the venv console script a documented command prints is the one this platform writes, and the 2026-12-08 tooling measured file by file: 33 window-admission tests, 21 shard-warm-up tests, 21 artifact-migration tests, and 74 expert-cache-simulator tests — 50 of those from 2026-12-08, with 24 more for the `lru_hotset` pin policy and the `--lookahead` ceilings — plus 24 external-engine tests that keep a named engine out of the local rotation, charge it the RAM guard the native path pays, and refuse a profile whose engine is disabled instead of silently rerouting it. The focused sharding, inventory, generator, native-backend, and registry files measured **195 tests**, or **216** counting the sharding simulation and integration files, and Ruff passed across `src`, `tests`, `scripts`, and `examples`. Per-file counts above come from `pytest --collect-only -q tests/<file>`; parametrised cases are included, so a per-file list will not sum to the headline total. Node.js is used only for the browser protocol tests and is not required to run the app. Provider traffic is exercised with `httpx.MockTransport`, so no test sends a request to a vendor or needs a key. To run the single live local-model test:
 
 ```powershell
 $env:LITERESIDENT_RUN_INTEGRATION="1"

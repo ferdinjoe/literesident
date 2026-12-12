@@ -218,6 +218,16 @@ def test_broken_assets_survives_a_dead_port(monkeypatch):
     assert launch_chat.broken_assets(7777) == []
 
 
+def test_venv_launcher_names_the_console_script_this_platform_writes(monkeypatch, tmp_path: Path):
+    """The README and the stale-server message both print this path, so it must be the real one."""
+    monkeypatch.setattr(launch_chat.os, "name", "nt")
+    assert launch_chat.venv_launcher(tmp_path) == (
+        tmp_path / ".venv" / "Scripts" / "literesident.exe"
+    )
+    monkeypatch.setattr(launch_chat.os, "name", "posix")
+    assert launch_chat.venv_launcher(tmp_path) == tmp_path / ".venv" / "bin" / "literesident"
+
+
 def test_shipped_page_only_loads_assets_the_app_actually_serves(settings, tmp_path: Path):
     """The exact mismatch that renders the UI blank: new HTML, a process without the route."""
     settings.paths.logs_dir = tmp_path / "logs"

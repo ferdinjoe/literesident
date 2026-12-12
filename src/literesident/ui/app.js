@@ -19,6 +19,7 @@
       trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg>',
       copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>',
       refresh: '<svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M18.5 9A7 7 0 0 0 6.2 6.2L4 9M5.5 15A7 7 0 0 0 17.8 17.8L20 15"/></svg>',
+      pdf: '<svg viewBox="0 0 24 24"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7l-4-4Z"/><path d="M14 3v4h4"/><path d="M9 13h2.5a1.25 1.25 0 0 1 0 2.5H9V13Zm0 2.5V18"/></svg>',
       check: '<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>',
       paperclip: '<svg viewBox="0 0 24 24"><path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.5-2.5l7.2-7.2"/></svg>',
       library: '<svg viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 5l5 15"/><path d="M4 20h16"/></svg>',
@@ -284,6 +285,21 @@
       return `Input ${estimated(usage.input_source)}${usage.input_tokens.toLocaleString()} tok · Output ${estimated(usage.output_source)}${usage.output_tokens.toLocaleString()} tok`;
     }
 
+    function messageStatsParts(message) {
+      const tokens = formatTokenUsage(message.tokens || tokenUsageFromStats(message.stats));
+      const speed = message.stats?.tokens_per_second;
+      const latency = message.stats?.total_latency_s;
+      const ram = message.stats?.peak_backend_rss_gb;
+      const trimmed = message.trimmed
+        ? `${message.trimmed} older turn${message.trimmed === 1 ? '' : 's'} dropped`
+        : '';
+      return {
+        text: [tokens, speed ? `${speed.toFixed(1)} tok/s` : '', latency ? `${latency.toFixed(1)} s` : '', ram ? `${ram.toFixed(2)} GB peak` : '', trimmed].filter(Boolean).join(' · '),
+        trimmed: Boolean(trimmed),
+        estimated: tokens.includes('~'),
+      };
+    }
+
     const usagePeriodLabels = { today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' };
 
     function formatUsageNumber(value) {
@@ -437,23 +453,23 @@
         regenerate.setAttribute('aria-label', 'Regenerate answer');
         regenerate.innerHTML = icons.refresh;
         regenerate.addEventListener('click', () => regenerateMessage(message.id));
-        actions.append(copy, regenerate);
+        const pdf = document.createElement('button');
+        pdf.className = 'icon-button';
+        pdf.title = 'Save answer as PDF';
+        pdf.setAttribute('aria-label', 'Save answer as PDF');
+        pdf.innerHTML = icons.pdf;
+        pdf.addEventListener('click', () => saveMessagePdf(message));
+        actions.append(copy, regenerate, pdf);
         body.append(actions);
         if (message.stats || message.tokens) {
           const stats = document.createElement('div');
           stats.className = 'message-stats';
-          const tokens = formatTokenUsage(message.tokens || tokenUsageFromStats(message.stats));
-          const speed = message.stats?.tokens_per_second;
-          const latency = message.stats?.total_latency_s;
-          const ram = message.stats?.peak_backend_rss_gb;
-          const trimmed = message.trimmed
-            ? `${message.trimmed} older turn${message.trimmed === 1 ? '' : 's'} dropped`
-            : '';
-          stats.textContent = [tokens, speed ? `${speed.toFixed(1)} tok/s` : '', latency ? `${latency.toFixed(1)} s` : '', ram ? `${ram.toFixed(2)} GB peak` : '', trimmed].filter(Boolean).join(' · ');
-          if (trimmed) {
+          const line = messageStatsParts(message);
+          stats.textContent = line.text;
+          if (line.trimmed) {
             stats.title = `The conversation outgrew the request ceiling, so the oldest turns were left out of this prompt`;
           }
-          if (tokens.includes('~')) {
+          if (line.estimated) {
             stats.title = '~ marks a count estimated by the tokenizer fallback because the backend did not report it';
           }
           body.append(stats);
@@ -751,6 +767,95 @@
 
     function stopGeneration() {
       state.controller?.abort();
+    }
+
+    function pdfSafeName(value, fallback) {
+      const cleaned = String(value || '').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 80);
+      return cleaned || fallback;
+    }
+
+    function answerQuestion(message) {
+      const messages = activeChat()?.messages || [];
+      const index = messages.findIndex(item => item.id === message.id);
+      if (index < 0) return null;
+      return messages.slice(0, index).reverse().find(item => item.role === 'user') || null;
+    }
+
+    function answerModelLabel(message) {
+      const chat = activeChat();
+      const modelId = message.model || chat?.model || state.model;
+      const entry = (state.bootstrap?.models || []).find(model => model.id === modelId);
+      return entry?.label || entry?.id || modelId || 'unselected model';
+    }
+
+    function messagePdfDocument(message) {
+      const chat = activeChat();
+      const question = answerQuestion(message);
+      const title = chat?.title || 'LiteResident answer';
+      const stats = messageStatsParts(message).text;
+      const when = new Date(chat?.updatedAt || Date.now()).toLocaleString();
+      const sources = (message.sources || []).map(source => `<li>${escapeHTML(source.name || source.origin || source.citation || 'source')}`
+        + (source.origin ? ` <span class="origin">${escapeHTML(source.origin)}</span>` : '') + '</li>').join('');
+      const reasoning = message.reasoning
+        ? `<section class="reasoning"><h2>Reasoning</h2>${renderMarkdown(message.reasoning)}</section>`
+        : '';
+      const style = [
+        '@page { size: A4; margin: 18mm 16mm; }',
+        'body { margin: 0; color: #14171a; background: #fff; font: 10.5pt/1.6 Georgia, "Times New Roman", serif; }',
+        'h1 { margin: 0 0 6px; font: 600 16pt/1.25 system-ui, Segoe UI, sans-serif; }',
+        'h2 { margin: 22px 0 8px; font: 600 11pt/1.3 system-ui, Segoe UI, sans-serif; text-transform: uppercase; letter-spacing: .06em; color: #4a5560; }',
+        '.meta, footer { font-family: system-ui, Segoe UI, sans-serif; font-size: 9pt; color: #5b6670; }',
+        '.meta { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid #d8dee4; }',
+        'blockquote { margin: 0; padding: 4px 0 4px 12px; border-left: 3px solid #c9d2da; color: #33404a; }',
+        'code, pre { font-family: "Cascadia Mono", Consolas, monospace; font-size: 9.5pt; }',
+        'pre { background: #f4f6f8; border: 1px solid #dde3e8; border-radius: 4px; padding: 10px; white-space: pre-wrap; page-break-inside: avoid; }',
+        'table { border-collapse: collapse; width: 100%; font-size: 9.5pt; }',
+        'th, td { border: 1px solid #cfd6dc; padding: 5px 7px; text-align: left; }',
+        'a { color: #14171a; text-decoration: none; }',
+        '.origin { color: #6a7480; }',
+        'ol { margin: 0; padding-left: 20px; }',
+        'footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #d8dee4; }',
+      ].join(' ');
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8">`
+        + `<title>${escapeHTML(pdfSafeName(title, 'literesident-answer'))}</title><style>${style}</style></head><body>`
+        + `<h1>${escapeHTML(title)}</h1>`
+        + `<p class="meta">${escapeHTML(answerModelLabel(message))} · ${escapeHTML(when)}`
+        + (stats ? ` · ${escapeHTML(stats)}` : '') + '</p>'
+        + (question ? `<h2>Prompt</h2><blockquote>${escapeHTML(question.content)}</blockquote>` : '')
+        + `<h2>Answer</h2>${renderMarkdown(message.content)}`
+        + reasoning
+        + (sources ? `<h2>Sources</h2><ol>${sources}</ol>` : '')
+        + `<footer>Exported from LiteResident chat "${escapeHTML(title)}". Token counts marked ~ are estimated`
+        + ' by the local tokenizer fallback because the backend did not report them.</footer>'
+        + '</body></html>';
+    }
+
+    function saveMessagePdf(message) {
+      if (message.streaming || !message.content) {
+        toast('Wait for the answer to finish before exporting it');
+        return;
+      }
+      let frame;
+      try {
+        frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.setAttribute('title', 'PDF print view');
+        frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+        frame.srcdoc = messagePdfDocument(message);
+        frame.addEventListener('load', () => {
+          try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+          } catch {
+            toast('The browser blocked the print dialog');
+          }
+          setTimeout(() => frame.remove(), 4000);
+        });
+        document.body.append(frame);
+      } catch {
+        frame?.remove();
+        toast('PDF export failed in this browser');
+      }
     }
 
     async function copyText(text) {

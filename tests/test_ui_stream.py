@@ -1045,3 +1045,155 @@ def test_connected_vendor_rows_render_through_text_content_only():
     assert "innerHTML" not in listing
     for property_name in ("heading.textContent", "tag.textContent", "meta.textContent"):
         assert property_name in listing, property_name
+
+
+NODE_PDF_HARNESS = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(process.argv[1], 'utf8');
+
+function extract(name) {
+  const markers = [`    async function ${name}(`, `    function ${name}(`];
+  let start = -1;
+  for (const marker of markers) {
+    start = html.indexOf(marker);
+    if (start >= 0) break;
+  }
+  if (start < 0) throw new Error(`Missing UI function: ${name}`);
+  const ends = [
+    html.indexOf('\n    async function ', start + 1),
+    html.indexOf('\n    function ', start + 1),
+  ].filter(index => index >= 0);
+  return html.slice(start, ends.length ? Math.min(...ends) : html.length);
+}
+
+const calls = { toasts: [], appended: 0, printed: 0, removed: 0 };
+const state = {
+  model: 'param2-17b-a2-4b-cpu',
+  bootstrap: { models: [{ id: 'param2-17b-a2-4b-cpu', label: 'Param2 17B CPU' }] },
+};
+const answer = {
+  id: 'assistant-1',
+  role: 'assistant',
+  content: '# Head\n\n<script>alert(1)</script> and **bold**\n\n- <img src=x onerror=1>\n',
+  reasoning: 'checked <two> things',
+  sources: [{ name: 'Q3 notes', origin: 'note://q3', citation: 'S1' }],
+  stats: {
+    prompt_tokens: 1200, completion_tokens: 300, token_counts: 'backend',
+    tokens_per_second: 21.2, total_latency_s: 14.3, peak_backend_rss_gb: 9.1,
+  },
+  trimmed: 2,
+};
+const chat = {
+  title: 'Best <title> & wiring',
+  model: 'param2-17b-a2-4b-cpu',
+  updatedAt: Date.parse('2026-12-12T09:00:00Z'),
+  messages: [
+    { id: 'user-1', role: 'user', content: 'How do I wire "it" <up>?' },
+    answer,
+  ],
+};
+
+class FakeFrame {
+  constructor() {
+    this.style = {};
+    this.attrs = {};
+    this.listeners = {};
+    this.contentWindow = { focus: () => {}, print: () => { calls.printed += 1; } };
+  }
+  setAttribute(name, value) { this.attrs[name] = value; }
+  addEventListener(type, handler) { this.listeners[type] = handler; }
+  remove() { calls.removed += 1; }
+}
+
+const context = {
+  assert, state, setTimeout,
+  activeChat: () => chat,
+  toast: message => calls.toasts.push(message),
+  document: {
+    createElement: () => new FakeFrame(),
+    body: { append: frame => { calls.appended += 1; context.frame = frame; } },
+  },
+};
+vm.createContext(context);
+vm.runInContext([
+  'escapeHTML', 'tokenUsageFromStats', 'formatTokenUsage', 'messageStatsParts',
+  'renderMarkdown', 'pdfSafeName', 'answerQuestion', 'answerModelLabel',
+  'messagePdfDocument', 'saveMessagePdf',
+].map(extract).join('\n'), context);
+
+function main() {
+  assert.equal(context.answerQuestion(answer).id, 'user-1');
+  assert.equal(context.answerModelLabel(answer), 'Param2 17B CPU');
+  assert.equal(context.pdfSafeName('Best <title> & wiring', 'fallback'), 'Best-title-wiring');
+  assert.equal(context.pdfSafeName('///', 'fallback'), 'fallback');
+  const stats = context.messageStatsParts(answer);
+  assert.match(stats.text, new RegExp('Input 1,200 tok .* 21\.2 tok/s .* 9\.10 GB peak '
+    + '· 2 older turns dropped'));
+  assert.equal(stats.trimmed, true);
+  assert.equal(stats.estimated, false);
+
+  const doc = context.messagePdfDocument(answer);
+  assert.ok(doc.startsWith('<!doctype html>'), 'a print document, not a fragment');
+  assert.ok(!doc.includes('<script>'), 'model output must never reach the print view as markup');
+  assert.ok(doc.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(!doc.includes('<img'), 'attribute payloads must be escaped too');
+  assert.ok(doc.includes('<strong>bold</strong>'), 'markdown still renders');
+  assert.ok(doc.includes('<h1>Head</h1>'));
+  assert.ok(doc.includes('How do I wire &quot;it&quot; &lt;up&gt;?'), 'prompt in document');
+  assert.ok(doc.includes('Param2 17B CPU'), 'the model that answered is on the page');
+  assert.ok(doc.includes('Q3 notes') && doc.includes('note://q3'), 'citations carry into the PDF');
+  assert.ok(doc.includes('21.2 tok/s') && doc.includes('2 older turns dropped'));
+  assert.ok(doc.includes('<h2>Reasoning</h2>') && doc.includes('checked &lt;two&gt; things'));
+  assert.ok(doc.includes('size: A4'), 'a paper-sized page, not a screen layout');
+  assert.match(doc, /<title>Best-title-wiring<\/title>/);
+
+  const noReasoning = context.messagePdfDocument({ ...answer, reasoning: '' });
+  assert.ok(!noReasoning.includes('<h2>Reasoning</h2>'), 'an empty channel is not a section');
+  const noSources = context.messagePdfDocument({ ...answer, sources: [] });
+  assert.ok(!noSources.includes('<h2>Sources</h2>'), 'nothing cited prints nothing');
+
+  context.saveMessagePdf({ ...answer, streaming: true });
+  assert.deepEqual(calls.toasts, ['Wait for the answer to finish before exporting it']);
+  assert.equal(calls.appended, 0, 'a partial answer must not reach the print view');
+
+  context.saveMessagePdf(answer);
+  assert.equal(calls.appended, 1);
+  assert.equal(calls.printed, 0, 'printing waits for the frame to load');
+  context.frame.listeners.load();
+  assert.equal(calls.printed, 1);
+  assert.equal(context.frame.attrs['aria-hidden'], 'true');
+
+  calls.toasts.length = 0;
+  context.frame.contentWindow.print = () => { throw new Error('blocked'); };
+  context.frame.listeners.load();
+  assert.deepEqual(calls.toasts, ['The browser blocked the print dialog']);
+}
+
+main();
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is required for the PDF export tests")
+def test_answer_pdf_export_escapes_model_output_and_prints_only_finished_answers():
+    result = subprocess.run(
+        [NODE, "-e", NODE_PDF_HARNESS, str(UI_DIR / "app.js")],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_every_assistant_answer_offers_the_pdf_action():
+    """The action bar holds one control per answer, so a long chat exports one answer at a time."""
+    script = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    bar = script.split("actions.className = 'message-actions';", 1)[1]
+    bar = bar.split("body.append(actions)", 1)[0]
+    assert "pdf.innerHTML = icons.pdf;" in bar
+    assert "saveMessagePdf(message)" in bar
+    assert "actions.append(copy, regenerate, pdf)" in bar, "the third action is the PDF export"
+    assert bar.index("copy.title") < bar.index("pdf.title")
