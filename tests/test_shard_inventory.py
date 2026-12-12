@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from literesident.models.sharding import ShardCatalog
+from scripts.apply_watermark import MARK
 from scripts.inventory_shards import (
     InventoryError,
     TensorInfo,
@@ -22,6 +23,7 @@ from scripts.inventory_shards import (
     _tensor_size,
     build_manifest_from_gguf,
     read_gguf_tensors,
+    write_manifest,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,13 +132,17 @@ def test_generated_inventory_covers_every_installed_name_and_groups_aliases():
         for manifest in catalog.manifests
         for name in manifest.metadata["installed_names"]
     )
-    assert len(catalog.manifests) == 19
-    assert len(installed_names) == 20
-    assert len(set(installed_names)) == 20
+    assert len(catalog.manifests) == 20
+    assert len(installed_names) == 22
+    assert len(set(installed_names)) == 22
     assert catalog.get("nemotron-mini:4b").architecture == "nemotron"
     assert catalog.get("param2-17b-a2-4b-cpu").architecture == "bailingmoe2"
     assert catalog.get("deepseek-r1:14b").architecture == "qwen2"
     assert catalog.get("gpt-oss:20b").architecture == "gpt-oss"
+    assert catalog.get("twil-8b-cpu").architecture == "granite"
+    assert catalog.get("twil-8b-cpu").digest == catalog.get(
+        "hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced"
+    ).digest
     assert catalog.get("qwen38-27b-cpu").digest == catalog.get(
         "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"
     ).digest
@@ -757,6 +763,72 @@ def test_nemotron_kv_geometry_is_derived_from_head_counts(tmp_path):
         assert by_first[name]["evictable"] is False
 
 
+# Read off the webAI-Official/TwIL-8B Q4_K_M-balanced GGUF on 2026-12-12: 40 blocks, 363
+# tensors, 9 per block, 4,096 wide with 32 attention heads, 8 KV heads and a 131,072 native
+# window.  Granite carries no per-block bias of any kind.
+GRANITE_MEASURED_SUFFIXES = (
+    "attn_k.weight",
+    "attn_norm.weight",
+    "attn_output.weight",
+    "attn_q.weight",
+    "attn_v.weight",
+    "ffn_down.weight",
+    "ffn_gate.weight",
+    "ffn_norm.weight",
+    "ffn_up.weight",
+)
+
+GRANITE_METADATA = (
+    ("general.architecture", 8, "granite"),
+    ("general.file_type", 4, 15),
+    ("granite.block_count", 4, 40),
+    ("granite.context_length", 4, 131072),
+    ("granite.attention.head_count", 4, 32),
+    ("granite.attention.head_count_kv", 4, 8),
+    ("granite.embedding_length", 4, 4096),
+)
+
+
+def _granite_gguf(tmp_path):
+    tensors = [("token_embd.weight", [8, 4], 0, 0, 128)]
+    slot = 1
+    for layer in range(40):
+        for suffix in GRANITE_MEASURED_SUFFIXES:
+            tensors.append((f"blk.{layer}.{suffix}", [8, 4], 0, slot * 128, 128))
+            slot += 1
+    tensors.append(("output.weight", [8, 4], 0, slot * 128, 128))
+    return _write_gguf(tmp_path, tensors, metadata_values=GRANITE_METADATA)
+
+
+def test_every_measured_granite_block_tensor_is_inventoried():
+    for suffix in GRANITE_MEASURED_SUFFIXES:
+        assert _group_key(f"blk.7.{suffix}", "granite")[0] == "dense", suffix
+    assert len(GRANITE_MEASURED_SUFFIXES) == 9
+
+
+def test_granite_declares_no_attention_bias():
+    with pytest.raises(InventoryError, match="unrecognized block tensor"):
+        _group_key("blk.7.attn_q.bias", "granite")
+
+
+def test_granite_kv_geometry_is_derived_from_head_counts(tmp_path):
+    manifest = build_manifest_from_gguf(
+        [_granite_gguf(tmp_path)], name="twil-8b-cpu", context_tokens=4096
+    )["models"][0]
+    assert manifest["architecture"] == "granite"
+    # The blob's native window is 131,072 tokens; the budget clamps to what was asked.
+    assert manifest["context_tokens"] == 4096
+    # 40 layers x 8 KV heads x (128 + 128) x 2 bytes, with 4,096 / 32 derived head width.
+    assert manifest["kv_profile"]["bytes_per_token"] == 163840
+    streams = [shard for shard in manifest["shards"] if shard["residency"] == "stream"]
+    assert {shard["layer_start"] for shard in streams} == set(range(40))
+    assert all(shard["kind"] == "dense_layer" for shard in streams)
+    by_first = {shard["metadata"]["first_tensor"]: shard for shard in manifest["shards"]}
+    for name in ("token_embd.weight", "output.weight"):
+        assert by_first[name]["residency"] == "resident"
+        assert by_first[name]["evictable"] is False
+
+
 # Read off the gpt-oss:20b Ollama blob on 2026-12-07: 24 blocks, 459 tensors, of which 19
 # per block.  Three of the block projections hold all 32 routed experts fused together.
 GPT_OSS_MEASURED_DENSE_SUFFIXES = (
@@ -861,5 +933,17 @@ def test_gpt_oss_falls_back_to_the_file_type_without_a_quantization_label(tmp_pa
         [_gpt_oss_gguf(tmp_path)], name="gpt-oss:20b", context_tokens=4096
     )["models"][0]
     assert manifest["quantization"] == "gguf-file-type-4"
+
+
+def test_write_manifest_restatement_keeps_the_watermark(tmp_path):
+    # ``yaml.safe_dump`` emits no comment, so a plain rewrite of
+    # config/shard_manifest.yaml dropped the attribution the whole-tree watermark
+    # test requires. The writer, not the operator, has to restore it.
+    target = tmp_path / "shard_manifest.yaml"
+    write_manifest(target, {"schema_version": 1, "models": []})
+    text = target.read_text(encoding="utf-8")
+    assert MARK in text
+    assert text.index(MARK) < text.index("schema_version")
+    assert yaml.safe_load(text) == {"schema_version": 1, "models": []}
 
 

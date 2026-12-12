@@ -99,6 +99,7 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         "qwen3.5:4b": 3.8,
         "qwen38-27b-cpu": 11.5,
         "qwen4-35b-a3b-cpu": 11.0,
+        "twil-8b-cpu": 7.3,
     }
     assert set(registry.names()) == set(expected)
     for name, ram_gb in expected.items():
@@ -122,6 +123,8 @@ def test_registry_exposes_audited_text_and_tool_profiles():
         "gpt-oss:20b",
         # Three measurement passes on 2026-12-09 each reported 15.082 GiB of peak backend RSS.
         "param2-17b-a2-4b-cpu",
+        # The 2026-12-12 live run reported 7.2197 GiB of peak backend RSS on every request.
+        "twil-8b-cpu",
     }
     for name in measured:
         assert registry.get(name).estimate_source == EstimateSource.MEASURED
@@ -163,6 +166,28 @@ def test_qwen4_profile_widens_context_for_large_client_prompts():
     # Every other profile keeps the project-wide 4,096-token window.
     for name in set(registry.names()) - {"qwen4-35b-a3b-cpu"}:
         assert registry.get(name).context_tokens == 4096
+
+
+def test_registry_records_the_twil_profile_as_a_switchable_thinking_model():
+    path = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
+    registry = ModelRegistry.load(path)
+    twil = registry.get("twil-8b-cpu")
+    assert twil is not None
+    assert twil.source == "hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced"
+    assert twil.quantization == "Q4_K_M"
+    # Its template honours the enable_thinking switch, so unlike the two locked reasoning
+    # profiles this one answers without a reasoning block and is not pinned as thinking-only.
+    assert twil.thinking is False
+    assert twil.thinking_locked is False
+    assert "17bda82d2608ca61b6aca48394f212349ef1515d0d9a2e6edee06619152faa0e" in twil.notes
+    assert "Non-Commercial" in twil.notes
+    # The 2026-12-12 run mapped all 40 sidecars with zero evictions and zero failures, so the
+    # whole stream stays resident once and warm decode is not a page-in problem.
+    assert "0 evictions and 0 failures" in twil.notes
+    assert twil.estimate_source == EstimateSource.MEASURED
+    # No thread count is pinned: 44.0% mean CPU with a 100% shard hit rate is not evidence of
+    # a knob to turn, and the warm decode rate already matches the other 8B dense profile.
+    assert twil.cpu_threads is None
 
 
 def test_registry_rejects_a_non_positive_cpu_threads_override(tmp_path: Path):

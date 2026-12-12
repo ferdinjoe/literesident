@@ -25,6 +25,7 @@ def test_sources_cover_every_registry_model_in_order():
         "deepseek-r1:14b",
         "gpt-oss:20b",
         "param2-17b-a2-4b-cpu",
+        "twil-8b-cpu",
     ]
     by_name = {spec.name: spec for spec in sources}
     assert by_name["qwen38-27b-cpu"].source == "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL"

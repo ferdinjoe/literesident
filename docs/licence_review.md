@@ -21,16 +21,18 @@ reviewed by counsel, and several entries are explicitly marked UNVERIFIED rather
 | Magnitude (`magnitudedev/magnitude`) | Apache-2.0 (unmodified), `Copyright 2026 Magnitude AI Inc.` | High for the code grant; Medium overall — no NOTICE file exists, so bundled third-party terms are unenumerated |
 | llama.cpp fork (`.scratch/llama.cpp`) | MIT, upstream notice unmodified at the pinned commit | High — read the local file, verified against git |
 | LiteResident itself | **No licence. No LICENSE file exists anywhere in the repo.** | High |
-| 13 of 16 registered models | Apache-2.0 or MIT | High for the Qwen/Mistral/DeepSeek/Phi/Gemma rows |
+| 13 of 17 registered models | Apache-2.0 or MIT | High for the Qwen/Mistral/DeepSeek/Phi/Gemma rows |
 | `llama3.1:8b-instruct-q6` | Meta Llama 3.1 Community License (2024-07-23) | Medium — public copy only; the vendor file on HF is gated |
 | `nemotron-mini:4b` | **Conflicting NVIDIA terms, unread** | Low — UNVERIFIED |
 | `mashriram/sarvam-1:latest` | **Sarvam AI Research License — non-commercial only** | High — agreement text read |
+| `twil-8b-cpu` | **webAI Non-Commercial License ver. 1.0 — non-commercial research and educational use only** | High — `LICENSE.md` (4,383 B) read from the same HF repo the blob was pulled from |
 
 Both candidate engines are permissively licensed. Neither is AGPL, neither has a network-use clause,
 and neither uses a source-available/non-commercial licence. The licence risk in this project is **not**
-in the engines; it is in three places: the missing licence for LiteResident's own code, the Llama and
-Sarvam weight trees physically present under `data/runtime_shards/`, and the NVIDIA model whose
-governing agreement could not be identified.
+in the engines; it is in three places: the missing licence for LiteResident's own code, the Llama,
+Sarvam and webAI weight trees physically present under `data/runtime_shards/` — the last added on
+2026-12-12, and the only one whose licence is both non-commercial and fully read — and the NVIDIA model
+whose governing agreement could not be identified.
 
 ---
 
@@ -59,6 +61,8 @@ All reads are dated **2026-12-12**.
 | 17 | Pin agreement | `scripts/build_sharded_llama_cpp.py:15`, `native/llama-cpp-sharding.patch:1`, `docs/model_sharding.md:126` | All three state the same commit `115deee8ecfbbacb1ab8a6137b62aac1f2f0724d`; the build script refuses a checkout at any other HEAD and refuses a dirty tree, and the patch's own base-commit marker is verified before it is applied. **The pins agree; this review used that pin, not `latest`** |
 | 18 | Model rows | Hugging Face metadata + card text; URLs in §4 | read 2026-12-12 |
 | 19 | Python dependency licences | `D:\QwenCPU\.venv\Lib\site-packages\*.dist-info\METADATA` | read 2026-12-12 (installed wheels, not PyPI pages) |
+| 20 | TwIL-8B licence text | `huggingface.co/webAI-Official/TwIL-8B/raw/main/LICENSE.md` | 4,383 B, full text read 2026-12-12. `webAI Non-Commercial License ver. 1.0`; §3.1 redistribution, §3.2 derivative terms, §3.3 non-commercial-only with the definition quoted in §4, §3.5 webAI, Inc. trademarks. The same repo API lists `apache-2.0-LICENSE.txt` (11,358 B) and names `ibm-granite/granite-4.2-8b` as `base_model` |
+| 21 | TwIL-8B blob identity | `TwIL-8B-Q4_K_M-balanced.gguf` LFS pointer from that repo's `siblings` | SHA-256 `17bda82d2608ca61b6aca48394f212349ef1515d0d9a2e6edee06619152faa0e` at 5,347,917,568 B — **equal byte-for-byte to the Ollama blob** `D:\AI\Models\Ollama\blobs\sha256-17bda82d…`, so §4's row attaches to the exact file this machine serves |
 
 ### Falsified premises worth recording
 
@@ -112,7 +116,9 @@ All reads are dated **2026-12-12**.
 
 ## 4. Per-artefact table — model weights registered in `config/models.yaml`
 
-`data/runtime_shards/` currently holds **16 derived shard trees**, one per registry profile. Sharding a
+`data/runtime_shards/` currently holds **17 derived shard trees**, one per registry profile (the
+seventeenth, `twil-8b-cpu-latest`, was created on 2026-12-12 after this table was first written).
+Sharding a
 GGUF into a core plus per-layer sidecars produces a **copy and a derivative of the weights** for the
 purposes of every licence below: the redistribution clauses of Llama, Sarvam and NVIDIA therefore bite
 on the *shards*, not just on the original blob.
@@ -136,6 +142,7 @@ on the *shards*, not just on the original blob.
 | `qwen2.5-coder:7b` — `qwen2.5-coder:7b`, Q4_K_M | Apache-2.0 | Yes | Yes | None | Keep notices | — | HF `Qwen/Qwen2.5-Coder-7B-Instruct`: `license:apache-2.0` |
 | `qwen3:14b` — `qwen3:14b`, Q4_K_M | Apache-2.0 | Yes | Yes | None | Keep notices | — | HF `Qwen/Qwen3-14B`: `license:apache-2.0`, modified 2025-07-26 |
 | `mashriram/sarvam-1:latest` — `mashriram/sarvam-1:latest`, Q4_K_M | **Sarvam AI Research License** | **NO** — *"Any use of the Sarvam Model, Derivatives, or Outputs for commercial purposes requires explicit written permission from Sarvam AI"* (§2.4); §3.2 limits use to *"non-commercial and Research Purposes"* | Only with this Agreement attached, and *"You must make available a copy of this Agreement to third-party recipients"* (§2.2) | Not copyleft, but it **flows downstream and cannot be narrowed**: §2.3 forbids imposing terms that *"limit such third-party recipients' use … or conflict with"* the licence | §2.2: retain a `Notice` file stating *"Licensed by Sarvam AI under the Sarvam AI Research License"*; §2.3: prominent notices for modifications; §3.1: no misrepresenting derivatives as official | **The definition of "Research Purposes" excludes distribution by a commercial entity "whether in return for payment or free of charge … including but not limited to through a hosted or managed service (e.g. SaaS, cloud instances, etc.), or behind a software layer."** LiteResident *is* a software layer serving a model → this profile is incompatible with OEM/shipping use. §4.2 leaves Outputs unowned but still subject to §3 | `ollama.com/mashriram/sarvam-1` — *"License Sarvam non-commercial license: See the LICENSE file"*; `huggingface.co/sarvamai/sarvam-1/raw/main/LICENSE.md` (full text read). `sarvamai/sarvam-1` has **no `license:` tag at all**, only a `LICENSE.md` file |
+| `twil-8b-cpu` — `hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced`, Q4_K_M | **webAI Non-Commercial License ver. 1.0** over an Apache-2.0 IBM Granite base (`cardData.base_model: ibm-granite/granite-4.2-8b`, and the repo ships `apache-2.0-LICENSE.txt`) | **NO** — §3.3: *"The Work and any derivative works thereof only may be used or intended for use non-commercially"*, and *"'non-commercially' means for non-commercial research and educational purposes only"* | Only under the same licence, with *"a complete copy of the license"* included and all existing notices retained unmodified (§3.1) | Not copyleft, but §3.2 permits *Your Terms* on derivatives **only if they keep the §3.3 non-commercial limit** | §3.1(c) retain every copyright, patent, trademark and attribution notice; §3.5 reserves webAI's trademarks and bars endorsement claims | The licence is a **contract on the weights, and the shards are derivatives of them**, so `data/runtime_shards/twil-8b-cpu-latest/` is non-commercial material. The doc's §5(a) "user runs it themselves" reasoning still applies to a personal install; **any OEM, hosted, SaaS or behind-a-software-layer delivery of this profile needs written permission from webAI, none of which this licence grants.** No MAU threshold, no usage-policy incorporation, no attribution-file duty beyond notice retention | `huggingface.co/webAI-Official/TwIL-8B/raw/main/LICENSE.md` (4,383 B, full text read 2026-12-12); HF repo API `cardData`: `license: other`, `license_name: webai-non-commercial-license-ver.-1.0`, `license_link` to that file; `siblings` list gives `TwIL-8B-Q4_K_M-balanced.gguf` LFS SHA-256 `17bda82d…` at 5,347,917,568 B — byte-identical to the local blob |
 | **LiteResident's own code** | **none declared** | undetermined | undetermined | — | — | see §3 | repo + `pyproject.toml` + wheel metadata, 2026-12-12 |
 
 ---

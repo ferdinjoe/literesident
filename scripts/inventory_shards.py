@@ -17,6 +17,15 @@ from typing import Any, BinaryIO
 
 import yaml
 
+# ``python scripts/inventory_shards.py`` puts this folder, not the repository root,
+# on the import path, so the standing watermark tool resolves two ways.
+try:
+    from scripts.apply_watermark import HASH as WATERMARK_STYLE
+    from scripts.apply_watermark import comment_lines
+except ImportError:  # pragma: no cover - depends only on how the script is launched
+    from apply_watermark import HASH as WATERMARK_STYLE
+    from apply_watermark import comment_lines
+
 from literesident.models.registry import normalize_model_name
 from literesident.models.sharding.manifest import KVCacheProfile, ModelManifest, ShardSpec
 
@@ -131,6 +140,23 @@ _DENSE_BLOCK_SUFFIXES = {
             "ffn_gate_inp.bias",
             "ffn_gate_inp.weight",
             "post_attention_norm.weight",
+        }
+    ),
+    # Measured from the webAI-Official/TwIL-8B Q4_K_M-balanced GGUF (granite arch,
+    # 40 blocks, 8.8B parameters, 4.98 GiB of tensors).  IBM Granite 4.x keeps the llama
+    # tensor names and adds nothing per block: separate q/k/v/o projections and a gated
+    # MLP, with no attention or feed-forward biases.
+    "granite": frozenset(
+        {
+            "attn_k.weight",
+            "attn_norm.weight",
+            "attn_output.weight",
+            "attn_q.weight",
+            "attn_v.weight",
+            "ffn_down.weight",
+            "ffn_gate.weight",
+            "ffn_norm.weight",
+            "ffn_up.weight",
         }
     ),
     "llama": frozenset(
@@ -294,7 +320,13 @@ _DENSE_BLOCK_SUFFIXES = {
         }
     ),
 }
-_DERIVED_KV_ARCHITECTURES = frozenset({"llama", "nemotron", "phi3", "qwen2", "qwen25vl"})
+# Architectures whose KV cache is plain per-layer key/value heads, so a GGUF that omits
+# attention.key_length still has a derivable head width of embedding_length / head_count.
+# Granite is here for that reason: its TwIL-8B blob declares head_count 32 and
+# head_count_kv 8 but no key/value lengths.
+_DERIVED_KV_ARCHITECTURES = frozenset(
+    {"granite", "llama", "nemotron", "phi3", "qwen2", "qwen25vl"}
+)
 
 # Routed experts fused into one tensor per projection.  They can only be inventoried as
 # expert shards when the GGUF itself declares how many experts a layer holds, so the
@@ -933,6 +965,15 @@ def _merge_models(existing: Path, models: list[dict[str, Any]]) -> list[dict[str
     return kept + models
 
 
+def write_manifest(output: Path, manifest: dict[str, Any]) -> None:
+    """Write the manifest with the attribution comment ``safe_dump`` cannot produce."""
+    header = "\n".join(comment_lines(WATERMARK_STYLE)) + "\n\n"
+    output.write_text(
+        header + yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
@@ -973,9 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(1, f"inventory: {exc}\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     manifest["models"] = _merge_models(args.output, manifest["models"])
-    args.output.write_text(
-        yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8"
-    )
+    write_manifest(args.output, manifest)
     names = sum(len(model["metadata"]["installed_names"]) for model in manifest["models"])
     print(
         f"Wrote {len(manifest['models'])} manifests covering {names} installed names "

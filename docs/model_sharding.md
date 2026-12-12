@@ -436,6 +436,96 @@ Steady-state cost across those 18 runs: working set 9.998-10.016 GiB, private wo
 7.939-7.957 GiB, peak CPU 49.7-90.3 %, free RAM 7.29-8.90 GB before a run and 7.07-8.89 GB after, so
 generation itself moves the machine by well under a gigabyte once the weights are resident.
 
+## TwIL-8B import — 2026-12-12
+
+The seventeenth registered profile and the first `granite` architecture in the store:
+`hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced`, a 5,347,917,568-byte blob whose SHA-256
+(`17bda82d2608ca61b6aca48394f212349ef1515d0d9a2e6edee06619152faa0e`) is byte-for-byte the Hugging Face
+LFS digest for `TwIL-8B-Q4_K_M-balanced.gguf`. The plain `:Q4_K_M` tag does not resolve — Ollama answers
+`400: The specified tag is not available in the repository` — because the repo publishes two Q4_K_M
+builds, `-balanced` (5,347,917,568 B) and `-verbose` (5,347,917,248 B, a different digest).
+
+Unlike Qwen4 and Param2, TwIL arrived through Ollama, so the inventory read it from the content-addressed
+blob rather than from a file path, and the alias `twil-8b-cpu` resolves to the same manifest.
+
+### Granite needed two table entries, not a new shard shape
+
+`scripts/inventory_shards.py` refused the architecture before this import. It now knows `granite`, and the
+reason is small: the GGUF holds **nine tensors per block and no bias of any kind**, which is llama's tensor
+set, so the block layout is already expressible as a `dense_layer` range. Two changes were needed:
+
+- `granite` added to `_DENSE_BLOCK_SUFFIXES`, and
+- `granite` added to `_DERIVED_KV_ARCHITECTURES`. The second one is the non-obvious part. Granite declares
+  `attention.head_count` and `attention.head_count_kv` but **no `attention.key_length`**, so the per-head
+  width has to be derived as `embedding_length / head_count` = 4,096 / 32 = 128. Without that entry the
+  inventory cannot size the KV tensors and refuses the model.
+
+Measured from the header: 8,791,592,960 parameters in 40 blocks, 4,096 wide, 32 attention heads over 8 KV
+heads at 128 rotary, vocab 100,352, `general.file_type` 15 (Q4_K_M), `general.quantization_version` 2,
+131,072 native context.
+
+### One model, two sidecar sizes, and why that is a precision fact
+
+The 41 ranges split into one resident core of 568,410,112 bytes (both embedding tables, 3 tensors) and 40
+streamable sidecars — but the sidecars are **not** uniform: 20 of 126,697,472 bytes and 20 of 112,099,328,
+a 13 % difference. Comparing block 0 with block 5 tensor by tensor settles what that is. The element counts
+are identical; only two tensors differ in width — `attn_v` at 3,440,640 vs 2,359,296 bytes and `ffn_down`
+at 43,008,000 vs 29,491,200 — i.e. **210 bytes per 256 weights against 144**, which is the Q4_K_M super
+block at a different sub-scale. The blob records `quantize.imatrix.file`
+(`/home/nvidia/MiniMe/artifacts/imatrix/granite8b/twil-domains-bf16.imatrix.gguf`, 281 entries over 435
+chunks), so the wider class is imatrix-calibrated precision, not a different layer type. The larger class
+is blocks 0-4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34-39; the smaller is the rest.
+
+Total 4,775,936,000 range bytes, which the splitter writes as **4,777,574,400 stream bytes** across 40
+sidecars — 4,556 MiB, the second-smallest dense stream in the registry after Nemotron.
+
+### Measured result — 2026-12-12
+
+The first chat request answered **503 in 0.32 s**: `only 8.48 GB is available; 9.00 GB is required to
+preserve the configured free-memory reserve`. The guard was right and nothing was wrong with the profile —
+an adopted orphan `llama-server` from a previous session held the difference. `POST /v1/models/unload`
+released it in 2.07 s and free RAM went 8.48 → 16.99 GB; no process was killed by hand and no artifact was
+touched. That is the unload control doing its job as the fix path for a true admission refusal.
+
+Cold, single request through the running service (58-token prompt, 128-token budget):
+
+| Field | Value |
+| --- | --- |
+| `load_latency_s` | 60.955 |
+| `time_to_first_token_s` | 2.881 |
+| `total_latency_s` | 17.475 |
+| decode / prefill | 8.812 / 37.72 tokens/s |
+| completion | 129 tokens, 634 chars, `finish_reason stop`, 0 reasoning chars |
+| `peak_backend_rss_gb` | 7.2202 |
+| system available | 16.882 GB before → 11.845 GB after |
+
+`/v1/shards/status` after that request: capability `windows-native-layer-stream-v1`, 40 stream shards /
+4,777,574,400 bytes, 40 mapped shards with `mapped_bytes == peak_mapped_bytes == stream_bytes`, an
+11,811,160,064-byte window, 15,560 hits, 40 misses, **0 unmaps, 0 evictions, 0 failures**, admission
+`ok` / `dense` with 12,734,562,304 bytes free against a 2,147,483,648-byte reserve, and
+`load_throughput` 5,349,534,592 artifact bytes at 83.7 MiB/s (12.23 s per GiB).
+
+Warm, same process: two repeats decoded at 9.076 and 8.974 tokens/s at 0.42 and 0.40 s to first token, both
+`finish_reason stop`, both peaking at 7.2202 GiB. A third request with `"thinking": true` reloaded the
+artifact in **7.531 s** against 60.955 s cold — the 8.1× page-cache ratio already recorded for Qwen4 — and
+returned 1,330 characters of `reasoning_content` beside 329 of `content` at 8.354 tokens/s, ending on
+`length` because the reasoning block is billed against the same 512-token budget.
+
+Six harness runs at 4,096 context and 16 threads, all labelled warm by the cache probe (1,590.7-2,320.4
+MiB/s), spanned 7.875-8.779 tokens/s decode at a constant 7.219707 GiB peak, mean CPU 36.5-55.5 % (44.0 %
+overall), peak CPU 85.0-88.4 %, `frequency_drop_fraction` 0.0 with the processor at 119.9-123.7 % of
+nominal, `shard_hit_rate` 1.0 and `read_bytes_per_generated_token` 0.0. An independent 1 Hz RSS sampler run
+alongside the cold load (`powershell -File .scratch/rss_sampler.ps1`, 420 ticks over 441 s, archived as
+`.scratch/twil_rss_cold.csv`) put the `llama-server` peak at 7,328.4 MiB (7.157 GiB), so the app's
+7.22 GiB is a process-tree figure, not an invented one. The registry records **7.3 GB, measured**.
+
+`benchmark_performance.py` classified the bottleneck `insufficient_evidence` at low confidence and
+recommended no configuration change, which is the honest answer here: 4,556 MiB of stream inside an
+11,264 MiB window leaves 6,708 MiB of headroom and zero evictions to relieve, and 8.97-9.08 tokens/s
+against 8.81 for `llama3.1:8b-instruct-q6` — another 8B dense Q4/Q6 model on the same RAM — says the
+profile is sitting on the memory-bandwidth ceiling, not on a shard-limiting one. **No thread count and no
+batch flag is pinned.**
+
 ## CPU tuning sweep — 2026-12-07
 
 The registry already plumbs four per-profile knobs (`batch_size`, `ubatch_size`, `batch_threads`,

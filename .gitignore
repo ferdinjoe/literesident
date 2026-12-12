@@ -1,7 +1,7 @@
 # Gitup: local-only files are never uploaded to GitHub
+# Gitup: local-only files are never uploaded to GitHub
 # This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
 # email: ferdinjoe@gmail.com for any enquiry.
-# Gitup: local-only files are never uploaded to GitHub
 .venv/
 .env
 .env.*

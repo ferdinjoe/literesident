@@ -383,3 +383,59 @@ models:
       paired A/B over nine matched pairs measured 21.204 plus or minus 0.774 tokens/s at 16
       threads against 20.396 plus or minus 3.619 at 8, with identical peak working set, so the
       profile pins no thread count and follows hardware.cpu_threads.
+
+  twil-8b-cpu:
+    role: resident
+    backend: llama_cpp_sharded
+    source: hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced
+    quantization: Q4_K_M
+    context_tokens: 4096
+    estimated_ram_gb: 7.3
+    estimate_source: measured
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+    max_tokens: 512
+    thinking: false
+    notes: >
+      webAI TwIL-8B, an instruction-tuned IBM Granite 4.x reasoning model, pulled on
+      2026-12-12 as hf.co/webAI-Official/TwIL-8B:Q4_K_M-balanced (a 5,347,917,568-byte
+      blob, SHA-256 17bda82d2608ca61b6aca48394f212349ef1515d0d9a2e6edee06619152faa0e) and
+      given a CPU-only Ollama alias named twil-8b-cpu. The repository publishes two Q4_K_M
+      builds, -balanced and -verbose, so the plain :Q4_K_M tag does not resolve.
+      Measured from the blob's GGUF header: general.architecture granite, 8,791,592,960
+      parameters in 40 blocks, 4,096 wide, 32 attention heads with 8 KV heads, 128-wide
+      rotary, vocab 100,352, 131,072 native context. Nine tensors per block and no bias of
+      any kind, which is the llama tensor set, so granite shares llama's shard shape.
+      Inventory is 41 measured ranges: one resident core of 568,410,112 bytes holding both
+      embedding tables, and 40 streamable sidecars in two size classes, 20 of 126,697,472 and
+      20 of 112,099,328 bytes, 4,775,936,000 range bytes total, which the splitter writes as
+      4,777,574,400 stream bytes and sits 6,708 MiB inside the 11,264 MiB native window. The
+      classes are a precision choice, not a shape one: every block holds the same nine tensors
+      at the same element counts, but in blocks 0-4, 7, 10 and up the attn_v and ffn_down
+      tensors cost 210 bytes per 256 weights against 144 everywhere else. The blob records
+      quantize.imatrix.file, so that is imatrix-calibrated quantization. KV costs 163,840
+      bytes per token, so the 4,096-token window adds 640 MiB.
+      Thinking is switched off deliberately, and the switch was proved live in both directions
+      on 2026-12-12: the profile default returned 0 characters of reasoning, and the same
+      request sent with thinking true returned 1,330 characters of reasoning beside 329 of
+      answer at 8.35 tokens/s, ending on length rather than stop because the reasoning block is
+      billed against the same 512-token profile budget. The blob's chat template opens a tagged
+      reasoning block when enable_thinking is true and honours enable_thinking false, unlike the
+      two locked reasoning profiles, so a CPU answer stays inside its budget only because it is
+      asked to. Sampling keeps the project-wide 0.7 / 0.8 / top-k 20 rather
+      than the vendor's declared 1.0 / 0.95, because those numbers ship with the
+      long-reasoning mode this profile turns off; the deviation is a stated choice, not a
+      measurement. Live verification on 2026-12-12 measured a 60.955 s cold shard load at
+      83.7 MiB/s apparent throughput, all 40 sidecars mapped with 15,560 hits, 40 misses,
+      0 unmaps, 0 evictions and 0 failures, and a complete 129-token answer that ended with
+      stop rather than truncation. Peak process RSS was 7.220 GiB, which an independent
+      1 Hz sampler put at 7.157 GiB, so the projection is the measured 7.3 GB rounded up.
+      Warm decode sat at 8.97-9.08 tokens/s through the service and 7.88-8.78 tokens/s across
+      six harness runs, against 8.81 tokens/s for llama3.1:8b-instruct-q6, another 8B dense
+      profile, so no thread or batch flag is pinned; mean CPU utilisation of 44.0 percent and
+      100 percent shard hit rate leave no headroom to claim.
+      License: webAI Non-Commercial License ver. 1.0 (LICENSE.md read from the same HF repo
+      the blob came from; section 3.3 restricts the work and its derivatives to non-commercial
+      research and educational use) over an Apache-2.0 ibm-granite/granite-4.2-8b base, so this
+      profile is for personal and evaluation use, not commercial or hosted serving.

@@ -85,9 +85,9 @@ def test_shard_status_reports_inventory_and_external_ram_without_loading(setting
     assert response.status_code == 200
     assert body["enabled"] is True
     assert body["runtime_attached"] is False
-    assert body["manifest_count"] == 19
-    assert len(body["installed_names"]) == 20
-    assert body["shard_count"] == 1229
+    assert body["manifest_count"] == 20
+    assert len(body["installed_names"]) == 22
+    assert body["shard_count"] == 1272
     assert body["measured_moe_expert_shards"] == 191
     assert body["external_loaded_model_bytes"] == round(1.5 * BYTES_PER_GB)
     assert body["telemetry"]["loads"] == 0

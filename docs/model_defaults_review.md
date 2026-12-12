@@ -51,7 +51,7 @@ Two separate cost columns matter and must not be conflated:
 
 ---
 
-## 2. The sixteen registered profiles
+## 2. The seventeen registered profiles
 
 Stream bytes and shard counts were read from the manifests on 2026-12-12. The estimate-source column is
 `estimate_source` from `config/models.yaml`: `measured` means a clean run recorded process-tree RSS;
@@ -59,14 +59,15 @@ Stream bytes and shard counts were read from the manifests on 2026-12-12. The es
 
 | Profile | Shards | Stream (GiB) | Estimate (GB) | `estimate_source` | Context | Decode tok/s, this laptop | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `param2-17b-a2-4b-cpu` | 21 | 9.48 | 15.1 | measured | 4,096 | **21.204 ± 0.774** warm (20.396 ± 3.619 at 8 threads) | `README.md:40` |
-| `nemotron-mini:4b` | 32 | 1.49 | 2.8 | measured | 4,096 | **19.21-19.31** warm, 2-run | `README.md:110` |
-| `gpt-oss:20b` | 24 | 10.68 | 12.1 | measured | 4,096 | **14.29-14.50** warm, 2-run | `README.md:110` |
-| `qwen3.5:4b` | 32 | 1.97 | 3.8 | measured | 4,096 | **11.79** (whole-model, 8 threads, 64-token) | `README.md:910` |
-| `llama3.1:8b-instruct-q6` | 32 | 5.33 | 6.5 | measured | 4,096 | **8.81** mean, 9.40 in the live request | `README.md:567` |
-| `deepseek-r1:14b` | 48 | 7.36 | 12.1 | measured | 4,096 | **5.69-5.80** warm, 2-run (thinking on, so billed to the same window) | `README.md:110` |
-| `qwen4-35b-a3b-cpu` | 41 | 10.46 | 11.0 | measured | 32,768 | **5.62** at 10 threads (0.88 at the old 9,216 MiB window; 4.21 at 16) | `README.md:149` |
-| `qwen38-27b-cpu` ← default | 65 | 8.20 | 11.5 | measured | 4,096 | **0.886 ± 0.063** (15-run baseline, 10.18 GiB peak working set) | `docs/performance_tuning.md:188`, `README.md:491` |
+| `param2-17b-a2-4b-cpu` | 21 | 9.48 | 15.1 | measured | 4,096 | **21.204 ± 0.774** warm (20.396 ± 3.619 at 8 threads) | `README.md:147` |
+| `nemotron-mini:4b` | 32 | 1.49 | 2.8 | measured | 4,096 | **19.21-19.31** warm, 2-run | `README.md:217` |
+| `gpt-oss:20b` | 24 | 10.68 | 12.1 | measured | 4,096 | **14.29-14.50** warm, 2-run | `README.md:217` |
+| `qwen3.5:4b` | 32 | 1.97 | 3.8 | measured | 4,096 | **11.79** (whole-model, 8 threads, 64-token) | `README.md:1284` |
+| `twil-8b-cpu` | 40 | 4.45 | 7.3 | measured | 4,096 | **9.08 / 8.97** warm through the service, 7.88-8.78 across six harness runs | `README.md:100` |
+| `llama3.1:8b-instruct-q6` | 32 | 5.33 | 6.5 | measured | 4,096 | **8.81** mean, 9.40 in the live request | `README.md:871` |
+| `deepseek-r1:14b` | 48 | 7.36 | 12.1 | measured | 4,096 | **5.69-5.80** warm, 2-run (thinking on, so billed to the same window) | `README.md:217` |
+| `qwen4-35b-a3b-cpu` | 41 | 10.46 | 11.0 | measured | 32,768 | **5.62** at 10 threads (0.88 at the old 9,216 MiB window; 4.21 at 16) | `README.md:839` |
+| `qwen38-27b-cpu` ← default | 65 | 8.20 | 11.5 | measured | 4,096 | **0.886 ± 0.063** (15-run baseline, 10.18 GiB peak working set) | `docs/performance_tuning.md:188`, `README.md:631` |
 | `gemma4:e4b` | 42 | 2.24 | 13.0 | configured | 4,096 | `unavailable` | — |
 | `phi4-mini:latest` | 32 | 1.84 | 4.0 | configured | 4,096 | `unavailable` | — |
 | `mistral:7b` | 32 | 3.90 | 6.0 | configured | 4,096 | `unavailable` | — |
@@ -76,17 +77,17 @@ Stream bytes and shard counts were read from the manifests on 2026-12-12. The es
 | `qwen3:14b` | 40 | 7.63 | 12.0 | configured | 4,096 | `unavailable` | — |
 | `qwen2.5-coder:7b` | 28 | 3.65 | 6.0 | configured | 4,096 | `unavailable` | — |
 
-The table is sorted by measured decode rate, descending, with the unmeasured rows last. It is 16 rows for
-the 16 registered profiles; `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL` is an alias of `qwen38-27b-cpu`
-and not a 17th row.
+The table is sorted by measured decode rate, descending, with the unmeasured rows last. It is 17 rows for
+the 17 registered profiles; `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q2_K_XL` is an alias of `qwen38-27b-cpu`
+and not an 18th row.
 
 **Window check.** The widest installed stream is `gpt-oss:20b` at 11,464,605,696 B (10.68 GiB) and the
 shipped window is 11,264 MiB (11,811,160,064 B), so no installed profile is refused at the current
-settings — `README.md:68` records the same conclusion from the admission rule itself. `gpt-oss:20b` and
+settings — `README.md:175` records the same conclusion from the admission rule itself. `gpt-oss:20b` and
 `qwen4-35b-a3b-cpu` are the two tight fits: 330 MiB and 557 MiB of margin respectively. Any future
 profile whose stream exceeds the window is admitted with a shortfall verdict or refused; it is never
 silently run with a narrower window, because a 6,144 MiB window on a 10,934 MiB stream decoded at
-**1.89 instead of 14.40 tok/s** while leaving peak RAM unchanged at 19.07 GB (`README.md:136`). That
+**1.89 instead of 14.40 tok/s** while leaving peak RAM unchanged at 19.07 GB (`README.md:175`). That
 experiment is the strongest available argument for measuring before tuning.
 
 ---
@@ -100,21 +101,22 @@ not a quality ranking, and §4 explains why that distinction is load-bearing.
   `gpt-oss:20b`. Text arrives faster than it is read. All three are MoE or small-dense profiles whose
   per-token stream is a small fraction of the weights: Param2 activates ~2.4 B of its 17.41 B
   parameters, and Nemotron-mini only streams 1.49 GiB.
-- **Tier 2 — usable with patience (5-12 tok/s, measured).** `qwen3.5:4b`, `llama3.1:8b-instruct-q6`,
-  `deepseek-r1:14b`, `qwen4-35b-a3b-cpu`. Fine for a considered answer; a 500-token reply is a minute or
-  more of waiting. `deepseek-r1:14b` feels slower than 5.7 tok/s because its chain of thought is billed
-  against the same 4,096-token window.
+- **Tier 2 — usable with patience (5-12 tok/s, measured).** `twil-8b-cpu`, `qwen3.5:4b`,
+  `llama3.1:8b-instruct-q6`, `deepseek-r1:14b`, `qwen4-35b-a3b-cpu`. Fine for a considered answer; a
+  500-token reply is a minute or more of waiting. `deepseek-r1:14b` feels slower than 5.7 tok/s because
+  its chain of thought is billed against the same 4,096-token window.
 - **Tier 3 — long-form only (< 2 tok/s, measured).** `qwen38-27b-cpu` at 0.886 tok/s. A 512-token answer
   is roughly ten minutes. It earns its place by capacity, not by speed.
 - **Tier 4 — no measurement (`unavailable`).** `gemma4:e4b`, `phi4-mini:latest`, `mistral:7b`,
   `mashriram/sarvam-1:latest`, `qwen2.5:14b`, `qwen2.5-coder:14b`, `qwen3:14b`, `qwen2.5-coder:7b`.
-  Eight profiles. Half the registry. Nothing is claimed about their speed in either direction.
+  Eight profiles — just under half of the seventeen. Nothing is claimed about their speed in either
+  direction.
 
 The gap between tiers is explained by one mechanism, already documented: decode here is
 memory-bandwidth-bound, so tok/s tracks **streamed bytes per token**, not parameter count or benchmark
-leaderboards. `README.md:160` states the limits plainly — "decode is memory-bandwidth bound, so fewer
+leaderboards. `README.md:267` states the limits plainly — "decode is memory-bandwidth bound, so fewer
 threads is faster" was the reading at the time, and the warm paired repeat for Param2 contradicts it as a
-universal rule (`README.md:40`: 21.204 at 16 threads against 20.396 at 8, statistically tied).
+universal rule (`README.md:147`: 21.204 at 16 threads against 20.396 at 8, statistically tied).
 
 ---
 
@@ -192,7 +194,7 @@ Rules for anyone running these: the service on port 7777 must be restarted after
 `config/models.yaml` because the registry loads once at startup, the process answering the port must be
 proven before restarting it, and a measurement is only quotable once every run in it carries a warm
 label. Do **not** add CPU-flag sweeps to close these cells — the shipped profiles pin no thread count for
-a reason (`README.md:40`), and the flag sweeps already run are recorded in `docs/performance_tuning.md`.
+a reason (`README.md:147`), and the flag sweeps already run are recorded in `docs/performance_tuning.md`.
 
 ---
 

@@ -90,3 +90,7 @@
 {"timestamp":"2026-12-12T04:16:23.734586Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":4056,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-12T08:37:20.266853Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":3993,"output_tokens":512,"input_source":"backend","output_source":"backend"}
 {"timestamp":"2026-12-12T08:38:12.029233Z","day":"2026-12-12","model":"qwen4-35b-a3b-cpu","backend":"llama_cpp_sharded","input_tokens":4069,"output_tokens":512,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T15:17:59.567781Z","day":"2026-12-12","model":"twil-8b-cpu","backend":"llama_cpp_sharded","input_tokens":58,"output_tokens":129,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T15:18:54.989226Z","day":"2026-12-12","model":"twil-8b-cpu","backend":"llama_cpp_sharded","input_tokens":58,"output_tokens":130,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T15:19:09.777829Z","day":"2026-12-12","model":"twil-8b-cpu","backend":"llama_cpp_sharded","input_tokens":58,"output_tokens":94,"input_source":"backend","output_source":"backend"}
+{"timestamp":"2026-12-12T15:31:17.000900Z","day":"2026-12-12","model":"twil-8b-cpu","backend":"llama_cpp_sharded","input_tokens":228,"output_tokens":512,"input_source":"backend","output_source":"backend"}
