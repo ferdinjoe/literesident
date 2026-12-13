@@ -7,6 +7,7 @@ For questions or collaboration: [GitHub](https://github.com/ferdinjoe/) · [Link
 
 > This project is developed by Dr. Ferdin Joe John Joseph. Contact him through
 > email: ferdinjoe@gmail.com for any enquiry.
+
 > Cite this work as follows:
 >Joseph, F. J. J. (n.d.). LiteResident: 27B-Class LLM Inference on a 32 GB CPU-Only Laptop via Memory-Bounded GGUF Layer >Streaming. Retrieved from osf.io/preprints/metaarxiv/q83m6_v1
 
